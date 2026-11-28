@@ -18,7 +18,8 @@ from graphics import (
 )
 from sound_gen import SoundManager
 from save_manager import save_game, load_game, get_default_data, SAVE_FILE
-from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN
+from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN, dist_to_path
+from story import STORY_SCRIPTS
 
 SCREEN_WIDTH = 1140
 SCREEN_HEIGHT = 740
@@ -36,6 +37,7 @@ REWARD_ITEM_LABELS = {
     "mystery_egg": "Trứng Thú Bí Ẩn",
     "egg_thunder": "Trứng Lôi Thần",
     "egg_golden": "Trứng Hắc Long Hoàng Kim",
+    "egg_light": "Trứng Thái Dương",
     "potion_heal": "Bình Hồi Máu",
     "potion_mana": "Bình Hồi Mana",
 }
@@ -78,6 +80,17 @@ class Game:
         self.battle_return = "ARENA_SELECT"
         self._hero_cache = {}
         self._char_rects = {}
+
+        # Story dialogue + wild encounters
+        self.story_seen = set(self.data.get("story_seen") or [])
+        self.dlg_lines = None
+        self.dlg_idx = 0
+        self.dlg_chars = 0.0
+        self.dlg_action = None
+        self.pending_outro = None
+        self.wild_battle = False
+        self.wild_rewards = (0, 0)
+        self.enc_cooldown = 0.0
 
         # Ensure all beasts have stage attribute
         for b in self.beasts:
@@ -197,6 +210,7 @@ class Game:
     def save(self):
         self.data["gold"] = self.gold
         self.data["player_gender"] = self.player_gender
+        self.data["story_seen"] = sorted(self.story_seen)
         self.data["beasts"] = self.beasts
         self.data["active_beast_idx"] = self.active_beast_idx
         self.data["plots"] = self.plots
@@ -215,6 +229,7 @@ class Game:
         self.data["plots"] = self.plots
         self.data["inventory"] = self.inventory
         self.data["player_gender"] = self.player_gender
+        self.data["story_seen"] = sorted(self.story_seen)
         self.data["max_unlocked_stage"] = self.max_unlocked_stage
         if save_game(self.data):
             self.saved_timer = 2.5
@@ -237,6 +252,9 @@ class Game:
         self.battle_result = None
         self.confirm_new_game = False
         self.player_gender = "nam"
+        self.story_seen = set()
+        self.pending_outro = None
+        self.wild_battle = False
         self.wx, self.wy = float(WORLD_SPAWN[0]), float(WORLD_SPAWN[1])
         self.wtrail = []
         self.wdir = "down"
@@ -309,6 +327,9 @@ class Game:
 
             if self.state == "WORLD":
                 self.update_world(dt)
+
+            if self.state == "DIALOGUE" and self.dlg_lines:
+                self.dlg_chars += dt * 52.0
 
             self.particles = [p for p in self.particles if p.update(dt)]
             self.shockwaves = [sw for sw in self.shockwaves if sw.update(dt)]
@@ -434,6 +455,9 @@ class Game:
         if key == pygame.K_e and self.state == "WORLD":
             self.world_interact()
             return
+        if self.state == "DIALOGUE" and key in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN):
+            self.advance_dialogue()
+            return
         if key == pygame.K_ESCAPE:
             if self.show_guide:
                 self.show_guide = False
@@ -520,6 +544,11 @@ class Game:
             self.handle_char_select_click(x, y)
             return
 
+        # Dialogue swallows clicks (advance text)
+        if self.state == "DIALOGUE":
+            self.advance_dialogue()
+            return
+
         # "Out to world map" button on the hub screens
         if self.state in ("FARM", "SANCTUARY", "ARENA_SELECT", "SHOP"):
             if 946 <= x <= 1120 and 672 <= y <= 718:
@@ -599,7 +628,10 @@ class Game:
                 continue
             if key == "continue":
                 if self.has_save():
-                    self.state = "WORLD"
+                    if "intro0" in STORY_SCRIPTS and "intro0" not in self.story_seen:
+                        self.start_dialogue("intro0", ("WORLD", None))
+                    else:
+                        self.state = "WORLD"
                     self.sound.play_bgm("farm")
                     self.sound.play("click")
                 else:
@@ -1142,7 +1174,7 @@ class Game:
                 return
 
     def try_hatch_egg(self):
-        eggs = ["egg_thunder", "egg_golden", "mystery_egg"]
+        eggs = ["egg_light", "egg_thunder", "egg_golden", "mystery_egg"]
         found_egg = None
         for egg in eggs:
             if self.inventory.get(egg, 0) > 0:
@@ -1167,6 +1199,8 @@ class Game:
             new_beast = Beast("Hổ Sấm Con", "Hổ Sấm", "Lôi", level=3, stage=1)
         elif egg == "egg_golden":
             new_beast = Beast("Hắc Long Con", "Hắc Long", "Bóng Tối", level=5, stage=1)
+        elif egg == "egg_light":
+            new_beast = Beast("Ưng Sư Con", "Ưng Sư", "Quang", level=5, stage=1)
         else:
             species_pool = [
                 ("Rùa Băng Pha Lê", "Rùa Băng", "Thủy"),
@@ -1242,9 +1276,14 @@ class Game:
     def handle_battle_click(self, x, y):
         if self.battle_result is not None:
             if 470 <= x <= 670 and 480 <= y <= 535:
+                self.wild_battle = False
                 self.state = self.battle_return
                 self.sound.play_bgm("farm")
                 self.sound.play("click")
+                if self.state == "WORLD" and self.pending_outro:
+                    _outro = self.pending_outro
+                    self.pending_outro = None
+                    self.start_dialogue(_outro, ("WORLD", None))
             return
 
         # Speed toggle works any time, it never consumes a turn
@@ -1303,6 +1342,8 @@ class Game:
             self.battle_log.append("Bạn đã chủ động rút lui an toàn.")
             self.projectiles.clear()
             self.shockwaves.clear()
+            self.wild_battle = False
+            self.pending_outro = None
             self.state = self.battle_return
             self.sound.play_bgm("farm")
             self.sound.play("click")
@@ -1586,7 +1627,24 @@ class Game:
         self.battle_result = "win"
         self.sound.play("win")
         self.spawn_particles(570, 310, COLOR_GOLD, count=40, shape="spark")
-        
+
+        if self.wild_battle:
+            self.wild_battle = False
+            wg, we = self.wild_rewards
+            self.gold += wg
+            leveled = self.active_beast().add_exp(we)
+            self.battle_log.append(f"VICTORY! Đã thanh tẩy {self.battle_enemy.name}!")
+            self.battle_log.append(f"Nhận thưởng: +{wg} Vàng, +{we} EXP cho {self.active_beast().name}!")
+            if leveled:
+                self.battle_log.append(f"CHÚC MỪNG! {self.active_beast().name} đã lên CẤP {self.active_beast().level}!")
+            self.save()
+            return
+
+        if self.current_stage == self.max_unlocked_stage:
+            _outro = f"outro{self.current_stage}"
+            if _outro in STORY_SCRIPTS and _outro not in self.story_seen:
+                self.pending_outro = _outro
+
         stage_info = DUNGEON_STAGES[self.current_stage - 1]
         reward_gold = stage_info["reward_gold"]
         reward_exp = stage_info["reward_exp"]
@@ -1611,12 +1669,13 @@ class Game:
 
         # Thưởng trứng đặc biệt: thắng ải 6 (Lôi Báo) -> Trứng Lôi Thần,
         # thắng trùm cuối ải 8 (Hắc Long Ma Hoàng) -> Trứng Hắc Long Hoàng Kim
-        bonus_egg = None
+        # + Trứng Thái Dương (Hắc Long canh giữ quả trứng ánh sáng này)
+        bonus_eggs = []
         if self.current_stage == 6:
-            bonus_egg = "egg_thunder"
+            bonus_eggs = ["egg_thunder"]
         elif self.current_stage == 8:
-            bonus_egg = "egg_golden"
-        if bonus_egg:
+            bonus_eggs = ["egg_golden", "egg_light"]
+        for bonus_egg in bonus_eggs:
             self.inventory[bonus_egg] = self.inventory.get(bonus_egg, 0) + 1
             self.battle_log.append(f"THƯỞNG ĐẶC BIỆT: Nhận {REWARD_ITEM_LABELS.get(bonus_egg, bonus_egg)}! Vào Kho Pet để ấp.")
 
@@ -1734,6 +1793,8 @@ class Game:
             self.draw_menu()
         elif self.state == "CHAR_SELECT":
             self.draw_char_select()
+        elif self.state == "DIALOGUE":
+            self.draw_dialogue()
         elif self.state == "WORLD":
             self.draw_world()
         elif self.state == "FARM":
@@ -1761,7 +1822,7 @@ class Game:
         for ft in self.floating_texts:
             ft.draw(self.screen, self.font_cache)
 
-        if self.state not in ("MENU", "WORLD", "CHAR_SELECT"):
+        if self.state not in ("MENU", "WORLD", "CHAR_SELECT", "DIALOGUE"):
             self.draw_top_bar()
 
             # "Out to world map" button on the hub screens
@@ -1870,6 +1931,13 @@ class Game:
                     self.world_near = ("STAGE", g["stage"])
                     break
 
+        # Wild encounters: straying off the path into tall grass is risky
+        if self.enc_cooldown > 0:
+            self.enc_cooldown = max(0.0, self.enc_cooldown - dt)
+        elif self.wmoving and dist_to_path(self.wx, self.wy) > 52:
+            if random.random() < dt / 9.0:
+                self.start_wild_battle()
+
     def world_interact(self):
         if not self.world_near:
             return
@@ -1881,8 +1949,12 @@ class Game:
             return
         stage_info = DUNGEON_STAGES[payload - 1]
         if payload <= self.max_unlocked_stage:
-            self.battle_return = "WORLD"
-            self.start_battle(stage_info)
+            intro_key = f"intro{payload}"
+            if intro_key in STORY_SCRIPTS and intro_key not in self.story_seen:
+                self.start_dialogue(intro_key, ("BATTLE", stage_info))
+            else:
+                self.battle_return = "WORLD"
+                self.start_battle(stage_info)
         else:
             self.show_toast("Hắc Vụ phong ấn nơi này! Hãy thắng ải trước để mở đường.")
             self.sound.play("click")
@@ -2043,11 +2115,134 @@ class Game:
             if rect[0] <= x <= rect[0] + rect[2] and rect[1] <= y <= rect[1] + rect[3]:
                 self.player_gender = gender
                 self.autosave()
-                self.state = "WORLD"
                 self.sound.play_bgm("farm")
                 self.sound.play("win")
-                self.show_toast("Chào mừng đến Thung Lũng Linh Thú! Đi tới các cổng để bắt đầu hành trình.")
+                if "intro0" in STORY_SCRIPTS and "intro0" not in self.story_seen:
+                    self.start_dialogue("intro0", ("WORLD", None))
+                else:
+                    self.state = "WORLD"
+                    self.show_toast("Chào mừng đến Thung Lũng Linh Thú! Đi tới các cổng để bắt đầu hành trình.")
                 return
+
+    # ==================== STORY DIALOGUE ====================
+    def start_dialogue(self, key, action):
+        lines = STORY_SCRIPTS.get(key)
+        if not lines:
+            self._finish_dialogue_action(action)
+            return
+        self.story_seen.add(key)
+        self.autosave()
+        self.dlg_lines = lines
+        self.dlg_idx = 0
+        self.dlg_chars = 0.0
+        self.dlg_action = action
+        self.state = "DIALOGUE"
+        self.sound.play("click")
+
+    def advance_dialogue(self):
+        if not self.dlg_lines:
+            return
+        text = self.dlg_lines[self.dlg_idx][2]
+        if self.dlg_chars < len(text):
+            self.dlg_chars = float(len(text))
+            return
+        self.dlg_idx += 1
+        self.dlg_chars = 0.0
+        self.sound.play("click")
+        if self.dlg_idx >= len(self.dlg_lines):
+            action = self.dlg_action
+            self.dlg_lines = None
+            self.dlg_action = None
+            self._finish_dialogue_action(action)
+
+    def _finish_dialogue_action(self, action):
+        if not action:
+            self.state = "WORLD"
+            return
+        kind, payload = action
+        if kind == "BATTLE":
+            self.battle_return = "WORLD"
+            self.start_battle(payload)
+        else:
+            self.state = "WORLD"
+        self.enc_cooldown = max(self.enc_cooldown, 6.0)
+
+    def _dlg_portrait(self, speaker):
+        if speaker == "hero":
+            return self.hero_sprite("boy" if self.player_gender == "nam" else "girl", "down", 104)
+        if speaker.startswith("beast:"):
+            try:
+                _, elem, stg = speaker.split(":")
+                frames = BeastRenderer._load_turntable_frames(elem, int(stg))
+                if frames:
+                    return pygame.transform.smoothscale(frames[0], (104, 104))
+            except Exception:
+                pass
+        return None
+
+    def draw_dialogue(self):
+        self.draw_world()
+        dim = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        dim.fill((4, 6, 12, 90))
+        self.screen.blit(dim, (0, 0))
+        if not self.dlg_lines:
+            return
+        speaker, name, text = self.dlg_lines[self.dlg_idx]
+        box = pygame.Rect(36, SCREEN_HEIGHT - 196, SCREEN_WIDTH - 72, 164)
+        UIRenderer.draw_card(self.screen, (box.x, box.y, box.w, box.h), is_hover=False, is_active=True, active_border_color=COLOR_GOLD, radius=14)
+        portrait = self._dlg_portrait(speaker)
+        text_x = box.x + 28
+        if portrait:
+            pr = pygame.Rect(box.x + 18, box.y + 30, 104, 104)
+            pygame.draw.rect(self.screen, (16, 22, 36), pr, border_radius=10)
+            pygame.draw.rect(self.screen, (90, 100, 125), pr, 1, border_radius=10)
+            self.screen.blit(portrait, pr.topleft)
+            text_x = box.x + 140
+        f_name = self.font_cache.get(16, bold=True)
+        name_surf = f_name.render(name, True, COLOR_GOLD)
+        np_bg = pygame.Surface((name_surf.get_width() + 20, 28), pygame.SRCALPHA)
+        pygame.draw.rect(np_bg, (24, 30, 48, 235), (0, 0, np_bg.get_width(), 28), border_radius=8)
+        self.screen.blit(np_bg, (text_x, box.y + 14))
+        self.screen.blit(name_surf, (text_x + 10, box.y + 19))
+        f_text = self.font_cache.get(18)
+        shown = text[: int(self.dlg_chars)]
+        # word wrap
+        max_w = box.x + box.w - 28 - text_x
+        words = shown.split(" ")
+        lines, cur = [], ""
+        for w_ in words:
+            trial = (cur + " " + w_).strip()
+            if f_text.size(trial)[0] <= max_w or not cur:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = w_
+        if cur:
+            lines.append(cur)
+        for i, ln in enumerate(lines[:4]):
+            self.screen.blit(f_text.render(ln, True, COLOR_TEXT_WHITE), (text_x, box.y + 54 + i * 27))
+        if self.dlg_chars >= len(text) and int(self.anim_time * 2.2) % 2 == 0:
+            f_hint = self.font_cache.get(13, bold=True)
+            hint = f_hint.render("E / Click ▼", True, (170, 220, 255))
+            self.screen.blit(hint, (box.x + box.w - hint.get_width() - 18, box.y + box.h - 26))
+
+    # ==================== WILD ENCOUNTERS ====================
+    def start_wild_battle(self):
+        pool = DUNGEON_STAGES[: max(1, min(self.max_unlocked_stage, len(DUNGEON_STAGES)))]
+        template = random.choice(pool)
+        enemy = template["enemy"]()
+        enemy.name = enemy.name + " Hoang Dã"
+        self.wild_battle = True
+        self.wild_rewards = (random.randint(15, 40), random.randint(25, 55))
+        self.battle_return = "WORLD"
+        fake_stage = {
+            "stage": max(1, min(self.max_unlocked_stage, len(DUNGEON_STAGES))),
+            "name": "Đồng Cỏ Hoang Dã",
+            "enemy": lambda e=enemy: e,
+            "reward_gold": 0, "reward_exp": 0, "reward_item": None,
+        }
+        self.start_battle(fake_stage)
+        self.battle_log.insert(0, "Một linh thú hoang dã nhiễm Hắc Vụ nhảy ra tấn công!")
 
     def draw_top_bar(self):
         # Royal Dark Glass Header with Golden Trim
@@ -2698,7 +2893,7 @@ class Game:
             self.screen.blit(fc, (fx + (feed_w - fc.get_width()) // 2, feed_y + 46))
 
         # Bottom Hatch Egg Button with inventory counter
-        total_eggs = self.inventory.get("mystery_egg", 0) + self.inventory.get("egg_thunder", 0) + self.inventory.get("egg_golden", 0)
+        total_eggs = self.inventory.get("mystery_egg", 0) + self.inventory.get("egg_thunder", 0) + self.inventory.get("egg_golden", 0) + self.inventory.get("egg_light", 0)
         btn_hatch = (right_panel_x + 25, right_panel_y + right_panel_h - 52, 210, 42)
         is_hatch_h = (btn_hatch[0] <= mx <= btn_hatch[0] + btn_hatch[2] and btn_hatch[1] <= my <= btn_hatch[1] + btn_hatch[3])
         has_egg = total_eggs > 0
@@ -2745,7 +2940,7 @@ class Game:
             egg_w, egg_h = 92, 122
             egg_surf = pygame.Surface((egg_w + 30, egg_h + 30), pygame.SRCALPHA)
 
-            egg_col = (255, 215, 60) if self.hatching_egg == "egg_golden" else ((160, 220, 255) if self.hatching_egg == "egg_thunder" else (240, 185, 120))
+            egg_col = (255, 215, 60) if self.hatching_egg == "egg_golden" else ((255, 240, 170) if self.hatching_egg == "egg_light" else ((160, 220, 255) if self.hatching_egg == "egg_thunder" else (240, 185, 120)))
             pygame.draw.ellipse(egg_surf, (20, 25, 35), (15, 15, egg_w, egg_h))
             pygame.draw.ellipse(egg_surf, egg_col, (15, 15, egg_w, egg_h))
             pygame.draw.ellipse(egg_surf, (255, 255, 255, 165), (28, 25, egg_w * 0.45, egg_h * 0.5))

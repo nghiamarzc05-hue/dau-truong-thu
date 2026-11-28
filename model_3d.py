@@ -625,9 +625,103 @@ class Beast3DBuilder:
 
 # ----------------- 3D PIPELINE RENDERER -----------------
 
+    @staticmethod
+    def build_light_griffin(stage=1, anim_time=0.0):
+        """Ưng Sư hệ Quang: đầu đại bàng, bờm vàng, cánh lông vũ, vòng hào quang (bậc 3)."""
+        mesh = Mesh3D()
+        white = (246, 243, 236)
+        cream = (219, 207, 182)
+        gold = (255, 196, 64)
+        gold_bright = (255, 234, 160)
+        gold_deep = (206, 148, 38)
+        amber = (255, 176, 32)
+        s = 0.8 if stage == 1 else (1.1 if stage == 2 else 1.42)
+
+        wing_flap = math.sin(anim_time * 7.0) * 0.38
+        tail_sway = math.sin(anim_time * 2.2) * 2.0 * s
+
+        # Torso (thân sư tử lông trắng)
+        mesh.add_box(0, 0, 2 * s, 30 * s, 30 * s, 42 * s, white)
+        mesh.add_box(0, 4 * s, -14 * s, 26 * s, 26 * s, 12 * s, cream)
+        # Bờm vàng quanh cổ (bậc 2+)
+        if stage >= 2:
+            mesh.add_box(0, -18 * s, -8 * s, 28 * s, 30 * s, 12 * s, gold)
+            mesh.add_box(0, -6 * s, -16 * s, 24 * s, 22 * s, 8 * s, gold_deep)
+
+        # Đầu đại bàng
+        head_s = 1.18 if stage == 1 else 1.0
+        mesh.add_box(0, -30 * s, -16 * s, 22 * s * head_s, 20 * s * head_s, 24 * s * head_s, white)
+        # Mỏ vàng cong
+        mesh.add_pyramid(apex=[0, -24 * s, -44 * s], base_pts=[
+            [-8 * s, -32 * s, -27 * s], [8 * s, -32 * s, -27 * s],
+            [8 * s, -21 * s, -27 * s], [-8 * s, -21 * s, -27 * s]
+        ], color=gold_bright)
+        # Mắt hổ phách
+        mesh.add_box(-10.5 * s, -33 * s, -26 * s, 5 * s, 5 * s, 5 * s, amber)
+        mesh.add_box(10.5 * s, -33 * s, -26 * s, 5 * s, 5 * s, 5 * s, amber)
+        # Mào lông vàng
+        crest_len = (14 if stage == 1 else (22 if stage == 2 else 30)) * s
+        mesh.add_pyramid(apex=[0, -42 * s - crest_len, -10 * s], base_pts=[
+            [-7 * s, -40 * s, -20 * s], [7 * s, -40 * s, -20 * s],
+            [7 * s, -40 * s, -4 * s], [-7 * s, -40 * s, -4 * s]
+        ], color=gold)
+
+        # Cánh lông vũ hai đoạn, vỗ theo anim_time
+        wing_span = (42 if stage == 1 else (78 if stage == 2 else 118)) * s
+        tip_y = -22 * s + math.sin(wing_flap) * (34 * s)
+        tip_z = -2 * s + math.cos(wing_flap) * (14 * s)
+        mid_x = wing_span * 0.52
+        mid_y = -26 * s + math.sin(wing_flap) * (16 * s)
+        for sign in (-1, 1):
+            mesh.add_pyramid(apex=[sign * mid_x, mid_y, -2 * s], base_pts=[
+                [sign * 12 * s, -18 * s, -14 * s], [sign * 12 * s, -18 * s, 10 * s],
+                [sign * 12 * s, -2 * s, 12 * s], [sign * 12 * s, -2 * s, -12 * s]
+            ], color=white)
+            mesh.add_pyramid(apex=[sign * wing_span, tip_y, tip_z], base_pts=[
+                [sign * (mid_x - 4 * s), mid_y - 8 * s, -10 * s], [sign * (mid_x - 4 * s), mid_y - 8 * s, 8 * s],
+                [sign * (mid_x - 4 * s), mid_y + 8 * s, 8 * s], [sign * (mid_x - 4 * s), mid_y + 8 * s, -10 * s]
+            ], color=gold_bright if stage >= 2 else white)
+
+        # 4 chân sư tử + bàn chân
+        for lx in (-11, 11):
+            for lz in (-12, 14):
+                mesh.add_box(lx * s, 19 * s, lz * s, 9 * s, 24 * s, 9 * s, white)
+                mesh.add_box(lx * s, 30 * s, (lz - 2) * s, 10 * s, 5 * s, 13 * s, cream)
+        # Giáp chân vàng (bậc 3)
+        if stage == 3:
+            for lx in (-11, 11):
+                for lz in (-12, 14):
+                    mesh.add_box(lx * s, 24 * s, lz * s, 10.5 * s, 9 * s, 10.5 * s, gold_deep)
+
+        # Đuôi sư tử + túm lông vàng
+        mesh.add_box(tail_sway, 2 * s, 30 * s, 6 * s, 6 * s, 18 * s, white)
+        mesh.add_pyramid(apex=[tail_sway, -8 * s, 46 * s], base_pts=[
+            [tail_sway - 5 * s, 4 * s, 38 * s], [tail_sway + 5 * s, 4 * s, 38 * s],
+            [tail_sway + 5 * s, 10 * s, 44 * s], [tail_sway - 5 * s, 10 * s, 44 * s]
+        ], color=gold)
+
+        # Giáp ngực mặt trời + vòng hào quang (bậc 3)
+        if stage == 3:
+            mesh.add_box(0, -4 * s, -20 * s, 20 * s, 22 * s, 6 * s, gold, edge_col=gold_bright)
+            mesh.add_pyramid(apex=[0, -2 * s, -30 * s], base_pts=[
+                [-6 * s, -10 * s, -23 * s], [6 * s, -10 * s, -23 * s],
+                [6 * s, 4 * s, -23 * s], [-6 * s, 4 * s, -23 * s]
+            ], color=gold_bright)
+            halo_r = 27 * s
+            halo_y = -60 * s
+            rot = anim_time * 0.8
+            for i in range(10):
+                a = rot + i * (2.0 * math.pi / 10.0)
+                hx = math.cos(a) * halo_r
+                hz = math.sin(a) * halo_r
+                orb = 6.5 * s if i % 5 == 0 else 4.5 * s
+                mesh.add_box(hx, halo_y, hz, orb, orb, orb, gold_bright if i % 2 == 0 else gold)
+        return mesh
+
+
 class Renderer3D:
     """Renderer chiếu phối cảnh 3D thời gian thực với Z-Sorting, Backface Culling và Flat/Gouraud Shading"""
-    LIGHT_DIR = vec3_norm([-0.55, -0.85, -0.45])
+    LIGHT_DIR = vec3_norm([-0.45, -0.75, -0.85])
 
     @staticmethod
     def render_mesh(surface, mesh, cx, cy, rot_x=0.2, rot_y=0.0, rot_z=0.0, scale=1.0, fov=420, cam_dist=480, draw_edges=True):
@@ -670,7 +764,7 @@ class Renderer3D:
 
             # Directional Lighting Lambertian
             diffuse = -vec3_dot(normal, Renderer3D.LIGHT_DIR)
-            diffuse = max(0.28, min(1.2, diffuse))
+            diffuse = max(0.42, min(1.25, diffuse))
             lit_color = shade_color(base_col, diffuse)
 
             # Average Z for painter's algorithm

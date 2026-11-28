@@ -2,11 +2,12 @@ import random
 import time
 
 TYPE_CHART = {
-    "Hỏa": {"Mộc": 1.5, "Thủy": 0.7, "Hỏa": 1.0, "Lôi": 1.0, "Bóng Tối": 1.1},
-    "Thủy": {"Hỏa": 1.5, "Mộc": 0.7, "Thủy": 1.0, "Lôi": 0.8, "Bóng Tối": 1.1},
-    "Mộc": {"Thủy": 1.5, "Hỏa": 0.7, "Mộc": 1.0, "Lôi": 1.2, "Bóng Tối": 1.0},
-    "Lôi": {"Thủy": 1.6, "Mộc": 0.8, "Hỏa": 1.1, "Lôi": 1.0, "Bóng Tối": 1.2},
-    "Bóng Tối": {"Hỏa": 1.1, "Thủy": 1.1, "Mộc": 1.1, "Lôi": 1.1, "Bóng Tối": 1.0}
+    "Hỏa": {"Mộc": 1.5, "Thủy": 0.7, "Hỏa": 1.0, "Lôi": 1.0, "Bóng Tối": 1.1, "Quang": 1.0},
+    "Thủy": {"Hỏa": 1.5, "Mộc": 0.7, "Thủy": 1.0, "Lôi": 0.8, "Bóng Tối": 1.1, "Quang": 1.0},
+    "Mộc": {"Thủy": 1.5, "Hỏa": 0.7, "Mộc": 1.0, "Lôi": 1.2, "Bóng Tối": 1.0, "Quang": 1.0},
+    "Lôi": {"Thủy": 1.6, "Mộc": 0.8, "Hỏa": 1.1, "Lôi": 1.0, "Bóng Tối": 1.2, "Quang": 1.0},
+    "Bóng Tối": {"Hỏa": 1.1, "Thủy": 1.1, "Mộc": 1.1, "Lôi": 1.1, "Bóng Tối": 1.0, "Quang": 0.7},
+    "Quang": {"Hỏa": 1.0, "Thủy": 1.1, "Mộc": 1.1, "Lôi": 1.0, "Bóng Tối": 1.5, "Quang": 1.0}
 }
 
 ELEMENT_COLORS = {
@@ -15,7 +16,8 @@ ELEMENT_COLORS = {
     "Thủy": (55, 160, 255),
     "Mộc": (65, 205, 90),
     "Lôi": (255, 215, 45),
-    "Bóng Tối": (160, 70, 230)
+    "Bóng Tối": (160, 70, 230),
+    "Quang": (255, 226, 120)
 }
 
 class Skill:
@@ -91,7 +93,14 @@ ALL_SKILLS = [
     Skill("Ám Khí Vực Thẳm", "Bóng Tối", 12, 35, "Sóng xung kích tà ác nuốt chửng ánh sáng.", "damage", 0, 1),
     Skill("Hắc Ám Nuốt Chửng", "Bóng Tối", 20, 42, "Hút 50% sát thương gây ra đồng thời làm giảm giáp địch.", "lifesteal", 50, 4),
     Skill("Ma Long Diệt Thế", "Bóng Tối", 35, 85, "TUYỆT CHIÊU TỐI THƯỢNG: Đòn hủy diệt của Ma Long bóng đêm!", "damage", 0, 8),
-    Skill("Bóng Đêm Hư Vô Tối Thượng", "Bóng Tối", 45, 110, "THẦN CHIÊU TIẾN HÓA BẬC 3: Tuyệt kỹ hủy diệt toàn bộ màn đêm!", "damage", 0, 10)
+    Skill("Bóng Đêm Hư Vô Tối Thượng", "Bóng Tối", 45, 110, "THẦN CHIÊU TIẾN HÓA BẬC 3: Tuyệt kỹ hủy diệt toàn bộ màn đêm!", "damage", 0, 10),
+
+    # Hệ Quang
+    Skill("Quang Tiễn", "Quang", 12, 34, "Mũi tên ánh sáng xuyên qua mọi bóng tối.", "damage", 0, 1),
+    Skill("Thánh Quang Hồi Phục", "Quang", 16, 0, "Ánh sáng thánh khiết phục hồi 40% Max HP.", "heal", 40, 3),
+    Skill("Hào Quang Chói Lóa", "Quang", 18, 44, "Bùng nổ hào quang thiêu đốt kẻ địch bằng ánh sáng thuần khiết.", "damage", 0, 5),
+    Skill("Thái Dương Phán Quyết", "Quang", 36, 88, "TUYỆT CHIÊU TỐI THƯỢNG: Phán quyết của mặt trời thiêu rụi tà ác!", "damage", 0, 8),
+    Skill("Thiên Quang Diệt Ám", "Quang", 46, 112, "THẦN CHIÊU TIẾN HÓA BẬC 3: Ánh sáng thiên giới xóa sổ mọi bóng đêm!", "damage", 0, 10)
 ]
 
 ALL_SKILLS_DICT = {s.name: s for s in ALL_SKILLS}
@@ -122,6 +131,11 @@ EVOLUTION_DATA = {
         {"stage": 1, "name": "Hắc Long Con", "title": "♦ Con Non", "req_level": 1, "desc": "Rồng bóng tối nhỏ mang đôi mắt đỏ rực bí ẩn."},
         {"stage": 2, "name": "Bóng Ma Tà Long", "title": "♦♦ Chiến Thú", "req_level": 5, "desc": "Tà long hắc ám với đôi cánh gai xé toạc bóng đêm."},
         {"stage": 3, "name": "Hắc Long Ma Hoàng", "title": "♦♦♦ Thần Thú", "req_level": 10, "desc": "Chúa tể bóng tối tối thượng nuốt chửng toàn bộ ánh sáng."}
+    ],
+    "Quang": [
+        {"stage": 1, "name": "Ưng Sư Con", "title": "♦ Con Non", "req_level": 1, "desc": "Bé ưng sư lông trắng muốt, mỏ vàng và đôi cánh con phát sáng ấm áp."},
+        {"stage": 2, "name": "Thiên Ưng Sư", "title": "♦♦ Chiến Thú", "req_level": 5, "desc": "Ưng sư thiên giới bờm vàng, đôi cánh lớn viền vàng xé gió bầu trời."},
+        {"stage": 3, "name": "Thái Dương Thần Ưng", "title": "♦♦♦ Thần Thú", "req_level": 10, "desc": "Thần ưng mặt trời mang vòng hào quang thái dương, khắc tinh của bóng tối."}
     ]
 }
 
@@ -239,7 +253,8 @@ class Beast:
             "Thủy": ["Thủy Pháo", "Băng Tiễn Tê Tái", "Suối Nguồn Tái Sinh", "Khiên Kim Cương"],
             "Mộc": ["Dây Gai Lá", "Gai Hút Máu", "Độc Dược Hoa Rừng", "Chiến Khí Bộc Phát"],
             "Lôi": ["Tia Chớp Bạc", "Sấm Giật Tê Liệt", "Tụ Điện Siêu Tốc", "Vận Khí Hồi Phục"],
-            "Bóng Tối": ["Ám Khí Vực Thẳm", "Hắc Ám Nuốt Chửng", "Chiến Khí Bộc Phát"]
+            "Bóng Tối": ["Ám Khí Vực Thẳm", "Hắc Ám Nuốt Chửng", "Chiến Khí Bộc Phát"],
+            "Quang": ["Quang Tiễn", "Thánh Quang Hồi Phục", "Chiến Khí Bộc Phát"]
         }
         
         skill_names = elem_defaults.get(self.element, ["Hỏa Cầu", "Vận Khí Hồi Phục"])

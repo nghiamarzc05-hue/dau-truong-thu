@@ -46,6 +46,10 @@ BRIDGE_Y = (745, 855)   # walkable gap in the river
 POND = (1150, 1620, 210, 110)  # cx, cy, rx, ry near gate 2
 
 
+def dist_to_path(x, y):
+    return _dist_to_path(x, y)
+
+
 def _dist_to_path(x, y):
     best = 1e9
     for i in range(len(PATH_POINTS) - 1):

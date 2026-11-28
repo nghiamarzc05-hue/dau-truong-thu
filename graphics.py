@@ -5,6 +5,7 @@ import random
 import os
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
 from models import ELEMENT_COLORS
+from model_3d import Beast3DBuilder, Renderer3D
 
 # ==================== AAA FANTASY RPG COLOR PALETTE ====================
 COLOR_BG_DARK = (10, 14, 24)
@@ -66,6 +67,10 @@ class ImageLoader:
             "beast_dark_evo1": "beast_dark.png",
             "beast_dark_evo2": "beast_dark_evo2.png",
             "beast_dark_evo3": "beast_dark_evo3.png",
+            "beast_light": "beast_light.png",
+            "beast_light_evo1": "beast_light.png",
+            "beast_light_evo2": "beast_light_evo2.png",
+            "beast_light_evo3": "beast_light_evo3.png",
         }
         for key, fname in beast_files.items():
             png_path = os.path.join(ASSETS_DIR, fname)
@@ -882,6 +887,7 @@ class BeastRenderer:
         "Mộc": "wood",
         "Lôi": "thunder",
         "Bóng Tối": "dark",
+        "Quang": "light",
     }
     _global_yaw_offset = 0.0
     _auto_rotate = True
@@ -982,6 +988,25 @@ class BeastRenderer:
             "rim": (20, 12, 36),
             "eye": (238, 58, 110),
             "tex": "scales",
+        },
+        "Quang": {
+            "body": (246, 243, 236),
+            "body_dark": (178, 164, 128),
+            "body_sss": (255, 250, 235),
+            "rim_light": (255, 226, 140),
+            "spec": (255, 244, 200),
+            "belly": (250, 240, 214),
+            "belly_dark": (196, 176, 128),
+            "armor": (255, 196, 64),
+            "armor_dark": (160, 112, 26),
+            "horn": (255, 234, 160),
+            "horn_dark": (190, 142, 44),
+            "wing": (250, 246, 235),
+            "wing_dark": (206, 188, 140),
+            "glow": (255, 226, 120),
+            "rim": (84, 66, 20),
+            "eye": (255, 176, 32),
+            "tex": "fur",
         },
     }
 
@@ -1426,6 +1451,98 @@ class BeastRenderer:
 
         cls._turntable_scaled_cache[cache_key] = scaled
         return scaled
+
+    _MESH_BUILDERS = {
+        "Hỏa": Beast3DBuilder.build_fire_dragon,
+        "Thủy": Beast3DBuilder.build_water_serpent,
+        "Mộc": Beast3DBuilder.build_wood_golem,
+        "Lôi": Beast3DBuilder.build_thunder_drake,
+        "Bóng Tối": Beast3DBuilder.build_dark_fiend,
+        "Quang": Beast3DBuilder.build_light_griffin,
+    }
+    _mesh_cache = {}
+    _mesh_extent_cache = {}
+
+    @classmethod
+    def _draw_mesh_beast(
+        cls, surface, beast, element, stage, pal, cx, cy, scale, stage_scale,
+        anim_time, yaw, is_hit, hop_offset, is_player, draw_shadow
+    ):
+        """Render TRUE 3D low-poly mesh (model_3d engine) — renderer chính của game."""
+        builder = cls._MESH_BUILDERS.get(element)
+        if builder is None:
+            return False
+
+        breath = math.sin(anim_time * 3.0)
+        hop = max(0.0, float(hop_offset))
+        shake_x = random.randint(-6, 6) if is_hit else 0
+        shake_y = random.randint(-4, 4) if is_hit else 0
+        center_x = cx + shake_x
+        center_y = cy + breath * 3.0 * scale - hop + shake_y
+        pitch = 0.14 + math.sin(anim_time * 1.5) * 0.03 + (0.14 if is_hit else 0.0)
+
+        if draw_shadow:
+            shadow_w = int(134 * stage_scale)
+            shadow_h = int(38 * stage_scale)
+            shadow_y = int(cy + 60 * stage_scale)
+            sh_surf = pygame.Surface((max(4, shadow_w), max(4, shadow_h)), pygame.SRCALPHA)
+            pygame.draw.ellipse(sh_surf, (0, 0, 0, 56), (0, 0, shadow_w, shadow_h))
+            cw, ch = int(shadow_w * 0.68), int(shadow_h * 0.62)
+            pygame.draw.ellipse(sh_surf, (0, 0, 0, 110), ((shadow_w - cw) // 2, (shadow_h - ch) // 2, cw, ch))
+            if stage >= 2:
+                glow_c = pal["glow"]
+                pygame.draw.ellipse(sh_surf, (glow_c[0], glow_c[1], glow_c[2], 125), (2, 2, shadow_w - 4, shadow_h - 4), 2)
+            surface.blit(sh_surf, (int(center_x - shadow_w // 2), int(shadow_y - shadow_h // 2)))
+
+        box_half = int(max(72, 150 * stage_scale))
+        bw = bh = box_half * 2
+        ss = 1.75 if scale >= 0.55 else 1.30
+        ss_w, ss_h = int(bw * ss), int(bh * ss)
+        phase_q = int(anim_time * 10) % 100
+        pose_key = ("M3D", element, stage, round(stage_scale, 2), round(yaw, 2), round(pitch, 2), phase_q, bool(is_hit))
+        cached = None if is_hit else cls._pose_cache.get(pose_key)
+        if cached is not None:
+            surface.blit(cached, (int(round(center_x - box_half)), int(round(center_y - box_half))))
+            return True
+
+        mesh_key = (element, stage, phase_q)
+        mesh = cls._mesh_cache.get(mesh_key)
+        if mesh is None:
+            if len(cls._mesh_cache) > 900:
+                cls._mesh_cache.clear()
+            mesh = builder(stage, phase_q / 10.0)
+            cls._mesh_cache[mesh_key] = mesh
+
+        # Chuẩn hoá kích thước theo bounding box của mesh (mỗi builder dùng
+        # đơn vị khác nhau) để mọi thú đều vừa khung hiển thị như nhau.
+        ext_key = (element, stage)
+        max_ext = cls._mesh_extent_cache.get(ext_key)
+        if max_ext is None:
+            xs = [v[0] for v in mesh.vertices]
+            ys = [v[1] for v in mesh.vertices]
+            zs = [v[2] for v in mesh.vertices]
+            max_ext = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)) / 2.0
+            max_ext = max(20.0, max_ext)
+            cls._mesh_extent_cache[ext_key] = max_ext
+        render_scale = ss * (box_half * 0.94) / (max_ext * 0.9)
+
+        surf = pygame.Surface((ss_w, ss_h), pygame.SRCALPHA)
+        Renderer3D.render_mesh(
+            surf, mesh, ss_w // 2, ss_h // 2,
+            rot_x=pitch, rot_y=yaw,
+            scale=render_scale, fov=430 * ss, cam_dist=480,
+        )
+        if is_hit:
+            tint = pygame.Surface((ss_w, ss_h), pygame.SRCALPHA)
+            tint.fill((255, 70, 50, 85))
+            surf.blit(tint, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        final = pygame.transform.smoothscale(surf, (bw, bh)) if ss != 1.0 else surf
+        if not is_hit:
+            if len(cls._pose_cache) > 700:
+                cls._pose_cache.clear()
+            cls._pose_cache[pose_key] = final
+        surface.blit(final, (int(round(center_x - box_half)), int(round(center_y - box_half))))
+        return True
 
     @classmethod
     def _draw_turntable_beast(
