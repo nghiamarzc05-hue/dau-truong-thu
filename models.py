@@ -574,7 +574,7 @@ DUNGEON_STAGES = [
         "stage": 2,
         "name": "Suối Nước Ngầm",
         "desc": "Cóc Nước Khổng Lồ bắn bọt nước cản lối.",
-        "enemy": lambda: Beast("Cóc Thủy Tinh", "Cóc Biển", "Thủy", level=2, base_hp=120, base_atk=22, base_def=12, stage=1),
+        "enemy": lambda: Beast("Cóc Thủy Tinh", "Cóc Biển", "Thủy", level=2, base_hp=120, base_atk=7, base_def=12, stage=1),
         "reward_gold": 80,
         "reward_exp": 90,
         "reward_item": "seed_water"
@@ -583,7 +583,7 @@ DUNGEON_STAGES = [
         "stage": 3,
         "name": "Đồi Gió Hú",
         "desc": "Hổ Sấm Con hung hãn tấn công với tốc độ cao.",
-        "enemy": lambda: Beast("Hổ Sấm Con", "Hổ Sấm", "Lôi", level=3, base_hp=130, base_atk=28, base_def=10, base_spd=18, stage=1),
+        "enemy": lambda: Beast("Hổ Sấm Con", "Hổ Sấm", "Lôi", level=3, base_hp=105, base_atk=18, base_def=10, base_spd=18, stage=1),
         "reward_gold": 120,
         "reward_exp": 130,
         "reward_item": "seed_thunder"
@@ -592,7 +592,7 @@ DUNGEON_STAGES = [
         "stage": 4,
         "name": "Khe Nứt Dung Nham",
         "desc": "Thằn Lằn Lửa sống trong lòng nham thạch bỏng rát.",
-        "enemy": lambda: Beast("Hỏa Kỳ Lân Con", "Rồng Lửa", "Hỏa", level=4, base_hp=170, base_atk=34, base_def=15, stage=1),
+        "enemy": lambda: Beast("Hỏa Kỳ Lân Con", "Rồng Lửa", "Hỏa", level=4, base_hp=170, base_atk=12, base_def=15, stage=1),
         "reward_gold": 160,
         "reward_exp": 180,
         "reward_item": "seed_wood"
@@ -601,7 +601,7 @@ DUNGEON_STAGES = [
         "stage": 5,
         "name": "Đầm Lầy U Ám",
         "desc": "Chiến thú Rùa Băng Tiến Hóa Bậc 2 với lớp vỏ phòng thủ kiên cố.",
-        "enemy": lambda: Beast("Băng Giáp Thần Quy", "Rùa Băng", "Thủy", level=5, base_hp=260, base_atk=34, base_def=28, stage=2),
+        "enemy": lambda: Beast("Băng Giáp Thần Quy", "Rùa Băng", "Thủy", level=5, base_hp=170, base_atk=6, base_def=22, stage=2),
         "reward_gold": 220,
         "reward_exp": 240,
         "reward_item": "seed_golden"
@@ -610,7 +610,7 @@ DUNGEON_STAGES = [
         "stage": 6,
         "name": "Đỉnh Sấm Sét",
         "desc": "Lôi Báo Tiến Hóa Bậc 2 gầm thét trên tầng mây sấm sét.",
-        "enemy": lambda: Beast("Lôi Báo Siêu Tốc", "Hổ Sấm", "Lôi", level=7, base_hp=290, base_atk=48, base_def=22, base_spd=26, stage=2),
+        "enemy": lambda: Beast("Lôi Báo Siêu Tốc", "Hổ Sấm", "Lôi", level=7, base_hp=130, base_atk=6, base_def=22, base_spd=26, stage=2),
         "reward_gold": 300,
         "reward_exp": 320,
         "reward_item": "scroll_lightning"
@@ -619,7 +619,7 @@ DUNGEON_STAGES = [
         "stage": 7,
         "name": "Miệng Núi Lửa Bất Diệt",
         "desc": "Hỏa Nham Chiến Long thức giấc sau giấc ngủ ngàn năm.",
-        "enemy": lambda: Beast("Hỏa Nham Chiến Long", "Rồng Lửa", "Hỏa", level=9, base_hp=390, base_atk=58, base_def=30, stage=2),
+        "enemy": lambda: Beast("Hỏa Nham Chiến Long", "Rồng Lửa", "Hỏa", level=9, base_hp=210, base_atk=2, base_def=30, stage=2),
         "reward_gold": 450,
         "reward_exp": 460,
         "reward_item": "scroll_fire_dragon"
@@ -628,7 +628,7 @@ DUNGEON_STAGES = [
         "stage": 8,
         "name": "Vực Sâu Bóng Tối - TRÙM CUỐI",
         "desc": "Hắc Long Ma Hoàng BẬC 3 - Kẻ thống trị bóng tối với sức mạnh hủy diệt!",
-        "enemy": lambda: Beast("Hắc Long Ma Hoàng", "Hắc Long", "Bóng Tối", level=12, base_hp=580, base_mp=120, base_atk=75, base_def=40, base_spd=28, stage=3),
+        "enemy": lambda: Beast("Hắc Long Ma Hoàng", "Hắc Long", "Bóng Tối", level=12, base_hp=130, base_mp=120, base_atk=2, base_def=40, base_spd=28, stage=3),
         "reward_gold": 1000,
         "reward_exp": 1000,
         "reward_item": "scroll_dark_dragon"

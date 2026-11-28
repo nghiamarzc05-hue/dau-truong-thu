@@ -7,10 +7,10 @@ speaker: "hero" | "elder" | "beast:<Element>:<stage>" (portrait from turntable f
 
 STORY_SCRIPTS = {
     "intro0": [
-        ("elder", "Trưởng Làng Tùng", "Cháu đến rồi à. Ngồi đi... chuyện trong thung lũng đang tệ hơn từng ngày."),
+        ("elder", "Trưởng Làng", "Cháu đến rồi à. Ngồi đi... chuyện trong thung lũng đang tệ hơn từng ngày."),
         ("hero", "Bạn", "Cháu nghe nói linh thú trong làng bắt đầu nổi loạn. Có thật không, Trưởng làng?"),
-        ("elder", "Trưởng Làng Tùng", "Thật. Linh Khí nuôi dưỡng vùng đất này đang bị thứ gì đó rút cạn. Linh thú nhiễm Hắc Vụ sẽ mất hết lý trí."),
-        ("elder", "Trưởng Làng Tùng", "Cháu là người chăn thú giỏi nhất làng. Ta giao thung lũng này cho cháu."),
+        ("elder", "Trưởng Làng", "Thật. Linh Khí nuôi dưỡng vùng đất này đang bị thứ gì đó rút cạn. Linh thú nhiễm Hắc Vụ sẽ mất hết lý trí."),
+        ("elder", "Trưởng Làng", "Cháu là người chăn thú giỏi nhất làng. Ta giao thung lũng này cho cháu."),
         ("hero", "Bạn", "Cháu sẽ tìm ra kẻ đứng sau chuyện này. Bắt đầu từ Rừng Sồi, nơi Hắc Vụ xuất hiện đầu tiên!"),
     ],
     "intro1": [
@@ -91,3 +91,41 @@ STORY_SCRIPTS = {
         ("hero", "Bạn", "Về làng thôi. Mọi người đang chờ. Còn chuyện dưới Vực Sâu... để ngày mai tính tiếp."),
     ],
 }
+
+# ==================== QUEST LOG & ELDER NPC ====================
+CHAPTER_OBJECTIVES = {
+    1: "Thanh tẩy Nai Hoa Hoang ở Rừng Sồi, nơi Hắc Vụ xuất hiện đầu tiên.",
+    2: "Làm trong Suối Nước Ngầm, tìm vết nứt rò Hắc Vụ dưới đáy suối.",
+    3: "Vượt Đồi Gió Hú, đánh thức Hổ Sấm khỏi cơn điên của Hắc Vụ.",
+    4: "Xuống Khe Nứt Dung Nham, tìm dấu vết đào bới của kẻ chủ mưu.",
+    5: "Băng qua Đầm Lầy U Ám, hỏi Thần Quy về kẻ mặc áo choàng đen.",
+    6: "Lên Đỉnh Sấm Sét, nơi kẻ áo choàng xuất hiện mỗi đêm trăng.",
+    7: "Đột nhập Miệng Núi Lửa Bất Diệt, tiến sát hang ổ của 'Chủ nhân'.",
+    8: "Vào Vực Sâu Bóng Tối, đối mặt Hắc Long Ma Hoàng và sự thật cuối cùng.",
+}
+
+_ELDER_HINTS = {
+    1: "Linh thú hệ Mộc sợ lửa nhất. Rồng Lửa của cháu sinh ra là để bắt đầu hành trình này.",
+    2: "Hệ Thủy kỵ Lôi và Mộc. Nhớ mang theo thuốc hồi máu, đường suối trơn trượt lắm.",
+    3: "Hổ Sấm nhanh như chớp giật. Hãy tiến hóa pet lên Bậc 2 khi đạt cấp 5 rồi hãy leo đồi.",
+    4: "Khe nứt nóng như lò thiêu. Để mắt tới dấu vết đào bới dưới đó, đó là manh mối quan trọng.",
+    5: "Thần Quy đã sống hàng trăm năm, nó biết nhiều điều mà người làng không biết. Nó là hệ Thủy: nhớ dẫn theo linh thú hệ Lôi hoặc hệ Mộc để khắc chế, đừng dại dùng hệ Hỏa đánh nó.",
+    6: "Đỉnh Sấm Sét là nơi kẻ áo choàng xuất hiện mỗi đêm trăng. Thắng Lôi Báo ở đó, cháu sẽ nhận được Trứng Lôi Thần.",
+    7: "Miệng núi lửa bất diệt còn nóng hơn khe nứt gấp bội. Tiến hóa pet lên Bậc 3 ở cấp 10 đi rồi hãy vào.",
+    8: "Hắc Long Ma Hoàng từng là thần thú bảo hộ thung lũng này... Hãy cẩn thận, và hãy lắng nghe nó nói trước khi ra tay.",
+}
+
+def elder_dialogue(max_unlocked_stage):
+    """Lines the Village Elder says when talked to, based on story progress."""
+    if max_unlocked_stage > 8:
+        return [
+            ("elder", "Trưởng Làng", "Thung lũng yên bình trở lại rồi. Dân làng ai cũng nhắc tên cháu, người hùng của ta."),
+            ("elder", "Trưởng Làng", "Nhưng đêm qua, ta lại nghe tiếng gọi mơ hồ từ phía Vực Sâu... Thứ cổ xưa dưới đó vẫn chưa ngủ hẳn đâu."),
+            ("elder", "Trưởng Làng", "Trứng Thái Dương cháu mang về sẽ nở ra Ưng Sư, linh thú hệ Quang, khắc tinh của bóng tối. Nuôi nó thật mạnh nhé, hành trình của cháu chưa kết thúc đâu."),
+        ]
+    stage = max(1, min(8, max_unlocked_stage))
+    return [
+        ("elder", "Trưởng Làng", "Cháu vất vả rồi. Hắc Vụ vẫn đang lan, nhưng ta tin ở cháu và linh thú của cháu."),
+        ("elder", "Trưởng Làng", f"Việc cần làm bây giờ: {CHAPTER_OBJECTIVES[stage]}"),
+        ("elder", "Trưởng Làng", _ELDER_HINTS[stage]),
+    ]

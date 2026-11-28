@@ -13,6 +13,7 @@ WORLD_H = 1920
 
 # Farm house (home base). Player spawns on the path in front of it.
 FARM_POS = (300, 1540)
+ELDER_POS = (462, 1596)  # Village Elder NPC standing east of the farm house
 SPAWN = (300, 1745)
 
 # Stage gates in story order: (stage, x, y) — y is the arch's base line.
@@ -69,6 +70,7 @@ class WorldMap:
         self.colliders = []          # list[pygame.Rect]
         self.gates = []              # list[dict(stage, x, y, zone)]
         self.farm_zone = pygame.Rect(FARM_POS[0] - 85, FARM_POS[1] + 55, 170, 80)
+        self.colliders.append(pygame.Rect(ELDER_POS[0] - 17, ELDER_POS[1] - 6, 34, 18))
         self._build()
 
     # ---------------- drawing helpers ----------------

@@ -18,8 +18,8 @@ from graphics import (
 )
 from sound_gen import SoundManager
 from save_manager import save_game, load_game, get_default_data, SAVE_FILE
-from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN, dist_to_path
-from story import STORY_SCRIPTS
+from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN, dist_to_path, ELDER_POS
+from story import STORY_SCRIPTS, CHAPTER_OBJECTIVES, elder_dialogue
 
 SCREEN_WIDTH = 1140
 SCREEN_HEIGHT = 740
@@ -452,6 +452,14 @@ class Game:
             self.state = "WORLD"
             self.sound.play("click")
             return
+        if key == pygame.K_q and self.state == "WORLD":
+            self.state = "QUESTS"
+            self.sound.play("click")
+            return
+        if self.state == "QUESTS" and key in (pygame.K_q, pygame.K_ESCAPE, pygame.K_e, pygame.K_RETURN):
+            self.state = "WORLD"
+            self.sound.play("click")
+            return
         if key == pygame.K_e and self.state == "WORLD":
             self.world_interact()
             return
@@ -519,6 +527,12 @@ class Game:
         # Guide overlay swallows clicks (click anywhere to close)
         if self.show_guide:
             self.show_guide = False
+            self.sound.play("click")
+            return
+
+        # Quest log closes on any click
+        if self.state == "QUESTS":
+            self.state = "WORLD"
             self.sound.play("click")
             return
 
@@ -1362,9 +1376,16 @@ class Game:
             beast.hp = min(beast.max_hp, beast.hp + heal_amt)
             beast.burn_turns = 0
             self.sound.play("win")
-            self.spawn_particles(310, 315, COLOR_HP_GREEN, count=25)
+            if skill.element == "Quang":
+                # Holy light heal: golden pillar of light around the beast
+                self.spawn_particles(310, 315, (255, 226, 120), count=34, shape="spark")
+                self.spawn_particles(310, 300, (255, 250, 220), count=16)
+                self.shockwaves.append(ShockwaveRing(310, 305, (255, 226, 120), max_radius=96, duration=0.45))
+                self.add_floating_text(f"+{heal_amt} HP", 310, 240, (255, 226, 120), 26)
+            else:
+                self.spawn_particles(310, 315, COLOR_HP_GREEN, count=25)
+                self.add_floating_text(f"+{heal_amt} HP", 310, 240, COLOR_HP_GREEN, 26)
             self.battle_log.append(f"{beast.name} thi triển [{skill.name}]! Hồi phục +{heal_amt} HP.")
-            self.add_floating_text(f"+{heal_amt} HP", 310, 240, COLOR_HP_GREEN, 26)
             self.finish_player_turn()
             return
 
@@ -1419,6 +1440,13 @@ class Game:
             self.sound.play("hit" if skill.element == "Thường" else "magic")
             self.spawn_particles(830, 315, elem_color, count=42 if is_crit else 25, shape="spark")
             self.shockwaves.append(ShockwaveRing(830, 305, elem_color, max_radius=88 if is_crit else 72, duration=0.35))
+            if skill.element == "Quang":
+                # Burst of holy light; far stronger against darkness
+                vs_dark = enemy.element == "Bóng Tối"
+                self.spawn_particles(830, 305, (255, 250, 220), count=30 if vs_dark else 16, shape="spark")
+                self.shockwaves.append(ShockwaveRing(830, 305, (255, 244, 190), max_radius=130 if vs_dark else 96, duration=0.5))
+                if vs_dark:
+                    self.trigger_hit_flash((255, 236, 170), duration=0.18)
 
             crit_tag = " [BẠO KÍCH!]" if is_crit else ""
             eff_tag = " (Siêu hiệu quả!)" if eff > 1.2 else (" (Ít hiệu quả...)" if eff < 0.9 else "")
@@ -1797,6 +1825,9 @@ class Game:
             self.draw_dialogue()
         elif self.state == "WORLD":
             self.draw_world()
+        elif self.state == "QUESTS":
+            self.draw_world()
+            self.draw_quest_log()
         elif self.state == "FARM":
             self.draw_farm(ox, oy)
         elif self.state == "SANCTUARY":
@@ -1923,7 +1954,9 @@ class Game:
 
         feet = self._world_feet(self.wx, self.wy)
         self.world_near = None
-        if feet.colliderect(world.farm_zone):
+        if math.hypot(self.wx - ELDER_POS[0], self.wy - ELDER_POS[1]) < 82:
+            self.world_near = ("ELDER", None)
+        elif feet.colliderect(world.farm_zone):
             self.world_near = ("FARM", None)
         else:
             for g in world.gates:
@@ -1942,6 +1975,9 @@ class Game:
         if not self.world_near:
             return
         kind, payload = self.world_near
+        if kind == "ELDER":
+            self.talk_to_elder()
+            return
         if kind == "FARM":
             self.state = "FARM"
             self.sound.play_bgm("farm")
@@ -2028,10 +2064,45 @@ class Game:
             pygame.draw.ellipse(self.screen, (0, 0, 0, 80), (sx - 19, sy - 4, 38, 10))
             self.screen.blit(hero, (sx - hero.get_width() // 2, sy - 86 - bob_h))
 
-        if pet_y <= self.wy:
-            draw_pet(); draw_hero()
-        else:
-            draw_hero(); draw_pet()
+        def draw_elder():
+            sx, sy = int(ELDER_POS[0] - cam_x), int(ELDER_POS[1] - cam_y)
+            if not (-90 < sx < SCREEN_WIDTH + 90 and -120 < sy < SCREEN_HEIGHT + 90):
+                return
+            bob_e = int(math.sin(t * 1.8) * 1.5)
+            top = sy - 74 + bob_e
+            pygame.draw.ellipse(self.screen, (0, 0, 0, 80), (sx - 19, sy - 4, 38, 10))
+            # Staff with glowing orb
+            pygame.draw.line(self.screen, (110, 78, 44), (sx + 17, top + 26), (sx + 21, sy - 1), 4)
+            glow_r = 7 + int(math.sin(t * 2.6) * 1.6)
+            pygame.draw.circle(self.screen, (255, 214, 90), (sx + 17, top + 22), glow_r)
+            pygame.draw.circle(self.screen, (255, 244, 200), (sx + 17, top + 22), 3)
+            # Robe
+            pygame.draw.polygon(self.screen, (36, 74, 86), [(sx - 9, top + 24), (sx + 9, top + 24), (sx + 15, sy - 2), (sx - 15, sy - 2)])
+            pygame.draw.line(self.screen, (212, 175, 55), (sx, top + 26), (sx, sy - 3), 2)
+            pygame.draw.polygon(self.screen, (30, 62, 74), [(sx - 9, top + 26), (sx - 17, top + 44), (sx - 8, top + 46)])
+            pygame.draw.polygon(self.screen, (30, 62, 74), [(sx + 9, top + 26), (sx + 15, top + 42), (sx + 7, top + 46)])
+            # Head, white hair & beard
+            pygame.draw.circle(self.screen, (238, 198, 160), (sx, top + 15), 11)
+            pygame.draw.polygon(self.screen, (238, 240, 246), [(sx - 8, top + 20), (sx + 8, top + 20), (sx + 3, top + 40), (sx - 3, top + 40)])
+            pygame.draw.circle(self.screen, (238, 240, 246), (sx, top + 6), 10)
+            pygame.draw.circle(self.screen, (238, 198, 160), (sx, top + 14), 9)
+            pygame.draw.circle(self.screen, (30, 26, 34), (sx - 3, top + 13), 1)
+            pygame.draw.circle(self.screen, (30, 26, 34), (sx + 3, top + 13), 1)
+            plate(sx, top - 16, "Trưởng Làng", (212, 175, 55))
+            # Quest marker
+            if self.max_unlocked_stage <= 8:
+                my = top - 44 + int(math.sin(t * 3.0) * 3)
+                pygame.draw.circle(self.screen, (255, 196, 40), (sx, my), 9)
+                f_mark = self.font_cache.get(14, bold=True)
+                mark = f_mark.render("!", True, (40, 30, 4))
+                self.screen.blit(mark, (sx - mark.get_width() // 2, my - mark.get_height() // 2))
+
+        draw_order = sorted(
+            [(pet_y, draw_pet), (self.wy, draw_hero), (ELDER_POS[1], draw_elder)],
+            key=lambda item: item[0],
+        )
+        for _, draw_fn in draw_order:
+            draw_fn()
 
         # HUD: title + gold
         f_hud = self.font_cache.get(15, bold=True)
@@ -2042,6 +2113,19 @@ class Game:
         self.screen.blit(title, (25, 19))
         gold = f_hud.render(f"{self.gold} Vàng", True, COLOR_GOLD)
         self.screen.blit(gold, (25, 52))
+
+        # Current objective banner
+        f_obj = self.font_cache.get(13, bold=True)
+        if self.max_unlocked_stage <= 8:
+            cur_stage = DUNGEON_STAGES[self.max_unlocked_stage - 1]
+            obj_text = f"Chương {self.max_unlocked_stage}: {cur_stage['name']}  •  Q: Sổ nhiệm vụ"
+        else:
+            obj_text = "Thung lũng đã yên bình... nhưng Vực Sâu vẫn còn bí mật  •  Q: Sổ nhiệm vụ"
+        obj = f_obj.render(obj_text, True, (255, 226, 150))
+        ob = pygame.Surface((obj.get_width() + 20, 26), pygame.SRCALPHA)
+        pygame.draw.rect(ob, (10, 14, 24, 185), (0, 0, ob.get_width(), 26), border_radius=8)
+        self.screen.blit(ob, (12, 82))
+        self.screen.blit(obj, (22, 88))
 
         # Minimap
         mm = pygame.Rect(SCREEN_WIDTH - 182, 12, 168, 126)
@@ -2059,7 +2143,7 @@ class Game:
 
         # Hint + interact prompt
         f_hint = self.font_cache.get(13)
-        hint = f_hint.render("WASD / phím mũi tên: di chuyển  •  E: tương tác", True, (225, 232, 245))
+        hint = f_hint.render("WASD / phím mũi tên: di chuyển  •  E: tương tác  •  Q: Sổ nhiệm vụ", True, (225, 232, 245))
         hb = pygame.Surface((hint.get_width() + 20, 26), pygame.SRCALPHA)
         pygame.draw.rect(hb, (10, 14, 24, 170), (0, 0, hb.get_width(), 26), border_radius=8)
         self.screen.blit(hb, (12, SCREEN_HEIGHT - 38))
@@ -2067,7 +2151,9 @@ class Game:
 
         if self.world_near:
             kind, payload = self.world_near
-            if kind == "FARM":
+            if kind == "ELDER":
+                msg = "E — Nói chuyện với Trưởng Làng"
+            elif kind == "FARM":
                 msg = "E — Vào Nông Trại"
             else:
                 si = DUNGEON_STAGES[payload - 1]
@@ -2081,6 +2167,53 @@ class Game:
             self.screen.blit(pb, r.topleft)
             pygame.draw.rect(self.screen, COLOR_GOLD, r, 2, border_radius=11)
             self.screen.blit(surf, (SCREEN_WIDTH // 2 - surf.get_width() // 2, SCREEN_HEIGHT - 82))
+
+    # ==================== QUEST LOG ====================
+    def draw_quest_log(self):
+        dim = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        dim.fill((4, 6, 12, 120))
+        self.screen.blit(dim, (0, 0))
+        panel = pygame.Rect(110, 88, SCREEN_WIDTH - 220, 592)
+        UIRenderer.draw_card(self.screen, (panel.x, panel.y, panel.w, panel.h), is_hover=False, is_active=True, active_border_color=COLOR_GOLD, radius=16)
+        f_title = self.font_cache.get(24, bold=True)
+        title = f_title.render("Sổ Nhiệm Vụ — Hành Trình Thanh Tẩy Thung Lũng", True, COLOR_GOLD)
+        self.screen.blit(title, (SCREEN_WIDTH // 2 - title.get_width() // 2, panel.y + 18))
+
+        f_name = self.font_cache.get(16, bold=True)
+        f_obj = self.font_cache.get(13)
+        f_chip = self.font_cache.get(12, bold=True)
+        y = panel.y + 62
+        for stage in range(1, 9):
+            si = DUNGEON_STAGES[stage - 1]
+            if stage < self.max_unlocked_stage:
+                status, chip_col, row_alpha = "ĐÃ XONG", (86, 204, 120), 235
+            elif stage == self.max_unlocked_stage:
+                status, chip_col, row_alpha = "ĐANG MỞ", (255, 196, 40), 255
+            else:
+                status, chip_col, row_alpha = "PHONG ẤN", (130, 138, 155), 200
+            row = pygame.Rect(panel.x + 22, y, panel.w - 44, 54)
+            rb = pygame.Surface((row.w, row.h), pygame.SRCALPHA)
+            pygame.draw.rect(rb, (18, 24, 40, row_alpha), (0, 0, row.w, row.h), border_radius=10)
+            self.screen.blit(rb, row.topleft)
+            if stage == self.max_unlocked_stage:
+                pygame.draw.rect(self.screen, (255, 196, 40), row, 2, border_radius=10)
+            nm = f_name.render(f"Chương {stage} — {si['name']}", True, COLOR_TEXT_WHITE if stage <= self.max_unlocked_stage else (150, 156, 170))
+            self.screen.blit(nm, (row.x + 14, row.y + 6))
+            obj = f_obj.render(CHAPTER_OBJECTIVES[stage], True, (205, 214, 230) if stage <= self.max_unlocked_stage else (140, 147, 162))
+            self.screen.blit(obj, (row.x + 14, row.y + 31))
+            chip = f_chip.render(status, True, (12, 16, 24))
+            chip_r = pygame.Rect(row.right - chip.get_width() - 26, row.y + 16, chip.get_width() + 16, 22)
+            pygame.draw.rect(self.screen, chip_col, chip_r, border_radius=11)
+            self.screen.blit(chip, (chip_r.x + 8, chip_r.y + 4))
+            y += 60
+
+        f_foot = self.font_cache.get(13)
+        if self.max_unlocked_stage > 8:
+            foot = "Tất cả chương đã hoàn thành. Nhưng tiếng gọi từ Vực Sâu vẫn còn đó... (Q / Esc / Click: đóng)"
+        else:
+            foot = "Hoàn thành chương đang mở để mở đường tới chương tiếp theo.  •  Q / Esc / Click: đóng"
+        fs = f_foot.render(foot, True, COLOR_TEXT_MUTED)
+        self.screen.blit(fs, (SCREEN_WIDTH // 2 - fs.get_width() // 2, panel.bottom - 30))
 
     # ==================== CHARACTER SELECT ====================
     def draw_char_select(self):
@@ -2132,12 +2265,18 @@ class Game:
             return
         self.story_seen.add(key)
         self.autosave()
+        self.start_dialogue_lines(lines, action)
+
+    def start_dialogue_lines(self, lines, action):
         self.dlg_lines = lines
         self.dlg_idx = 0
         self.dlg_chars = 0.0
         self.dlg_action = action
         self.state = "DIALOGUE"
         self.sound.play("click")
+
+    def talk_to_elder(self):
+        self.start_dialogue_lines(elder_dialogue(self.max_unlocked_stage), ("WORLD", None))
 
     def advance_dialogue(self):
         if not self.dlg_lines:
