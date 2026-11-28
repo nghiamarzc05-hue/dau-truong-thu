@@ -109,12 +109,12 @@ EVOLUTION_DATA = {
         {"stage": 3, "name": "Hải Hoàng Thủy Long Quy", "title": "♦♦♦ Thần Thú", "req_level": 10, "desc": "Cổ thú biển sâu mang uy lực sóng thần thống trị đại dương."}
     ],
     "Mộc": [
-        {"stage": 1, "name": "Mầm Gai Xanh", "title": "♦ Con Non", "req_level": 1, "desc": "Mầm cây tròn trịa đáng yêu, đội bông hoa hồng nở rộ trên đầu."},
+        {"stage": 1, "name": "Nai Hoa Con", "title": "♦ Con Non", "req_level": 1, "desc": "Bé nai xanh đáng yêu, lưng đốm trắng và đội nụ hoa hồng nhỏ trên đầu."},
         {"stage": 2, "name": "Mộc Tinh Chiến Thú", "title": "♦♦ Chiến Thú", "req_level": 5, "desc": "Chiến thú hoa gai sắc lẹm, dây leo quất mạnh mẽ và hút sinh lực."},
         {"stage": 3, "name": "Sâm Lâm Thần Thú", "title": "♦♦♦ Thần Thú", "req_level": 10, "desc": "Cự thú rừng thiêng ngàn năm, mang sinh mệnh bất diệt của đất mẹ."}
     ],
     "Lôi": [
-        {"stage": 1, "name": "Sóc Sấm Sét", "title": "♦ Con Non", "req_level": 1, "desc": "Chú sóc vàng năng động, má đỏ tích điện và đuôi hình tia chớp."},
+        {"stage": 1, "name": "Hổ Sấm Con", "title": "♦ Con Non", "req_level": 1, "desc": "Bé hổ vàng vằn sét phát sáng, mắt xanh tròn xoe và cái đuôi cụt hình tia chớp."},
         {"stage": 2, "name": "Lôi Báo Siêu Tốc", "title": "♦♦ Chiến Thú", "req_level": 5, "desc": "Chiến thú báo sét chuyển động với tốc độ âm thanh, phóng điện tê liệt."},
         {"stage": 3, "name": "Cửu Thiên Lôi Thần", "title": "♦♦♦ Thần Thú", "req_level": 10, "desc": "Thần thú sấm sét tối cao vần vũ mây trời, chưởng ra thiên kiếp."}
     ],
@@ -549,8 +549,8 @@ DUNGEON_STAGES = [
     {
         "stage": 1,
         "name": "Rừng Sồi Khởi Đầu",
-        "desc": "Mầm Cây Hoang dại bảo vệ lối vào rừng.",
-        "enemy": lambda: Beast("Mầm Xanh Hoang", "Mầm Gai", "Mộc", level=1, base_hp=80, base_atk=16, base_def=8, stage=1),
+        "desc": "Nai Hoa hoang dã bảo vệ lối vào rừng.",
+        "enemy": lambda: Beast("Nai Hoa Hoang", "Nai Hoa", "Mộc", level=1, base_hp=80, base_atk=16, base_def=8, stage=1),
         "reward_gold": 50,
         "reward_exp": 60,
         "reward_item": "seed_fire"
@@ -567,8 +567,8 @@ DUNGEON_STAGES = [
     {
         "stage": 3,
         "name": "Đồi Gió Hú",
-        "desc": "Sóc Sét hung hãn tấn công với tốc độ cao.",
-        "enemy": lambda: Beast("Sóc Lôi Điện", "Sóc Sấm", "Lôi", level=3, base_hp=130, base_atk=28, base_def=10, base_spd=18, stage=1),
+        "desc": "Hổ Sấm Con hung hãn tấn công với tốc độ cao.",
+        "enemy": lambda: Beast("Hổ Sấm Con", "Hổ Sấm", "Lôi", level=3, base_hp=130, base_atk=28, base_def=10, base_spd=18, stage=1),
         "reward_gold": 120,
         "reward_exp": 130,
         "reward_item": "seed_thunder"
@@ -595,7 +595,7 @@ DUNGEON_STAGES = [
         "stage": 6,
         "name": "Đỉnh Sấm Sét",
         "desc": "Lôi Báo Tiến Hóa Bậc 2 gầm thét trên tầng mây sấm sét.",
-        "enemy": lambda: Beast("Lôi Báo Siêu Tốc", "Sóc Sấm", "Lôi", level=7, base_hp=290, base_atk=48, base_def=22, base_spd=26, stage=2),
+        "enemy": lambda: Beast("Lôi Báo Siêu Tốc", "Hổ Sấm", "Lôi", level=7, base_hp=290, base_atk=48, base_def=22, base_spd=26, stage=2),
         "reward_gold": 300,
         "reward_exp": 320,
         "reward_item": "scroll_lightning"

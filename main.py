@@ -1120,14 +1120,14 @@ class Game:
         egg = self.hatching_egg
         new_beast = None
         if egg == "egg_thunder":
-            new_beast = Beast("Sóc Sấm Sét", "Sóc Sấm", "Lôi", level=3, stage=1)
+            new_beast = Beast("Hổ Sấm Con", "Hổ Sấm", "Lôi", level=3, stage=1)
         elif egg == "egg_golden":
             new_beast = Beast("Hắc Long Con", "Hắc Long", "Bóng Tối", level=5, stage=1)
         else:
             species_pool = [
                 ("Rùa Băng Pha Lê", "Rùa Băng", "Thủy"),
-                ("Mầm Gai Xanh", "Mầm Gai", "Mộc"),
-                ("Sóc Sấm Sét", "Sóc Sấm", "Lôi"),
+                ("Nai Hoa Con", "Nai Hoa", "Mộc"),
+                ("Hổ Sấm Con", "Hổ Sấm", "Lôi"),
                 ("Hỏa Long Con", "Rồng Lửa", "Hỏa")
             ]
             chosen = random.choice(species_pool)
@@ -1563,6 +1563,17 @@ class Game:
 
         if self.current_stage == self.max_unlocked_stage and self.max_unlocked_stage < len(DUNGEON_STAGES):
             self.max_unlocked_stage += 1
+
+        # Thưởng trứng đặc biệt: thắng ải 6 (Lôi Báo) -> Trứng Lôi Thần,
+        # thắng trùm cuối ải 8 (Hắc Long Ma Hoàng) -> Trứng Hắc Long Hoàng Kim
+        bonus_egg = None
+        if self.current_stage == 6:
+            bonus_egg = "egg_thunder"
+        elif self.current_stage == 8:
+            bonus_egg = "egg_golden"
+        if bonus_egg:
+            self.inventory[bonus_egg] = self.inventory.get(bonus_egg, 0) + 1
+            self.battle_log.append(f"THƯỞNG ĐẶC BIỆT: Nhận {REWARD_ITEM_LABELS.get(bonus_egg, bonus_egg)}! Vào Kho Pet để ấp.")
 
         self.battle_log.append(f"VICTORY! Bạn đã đánh bại {self.battle_enemy.name}!")
         self.battle_log.append(f"Nhận thưởng: +{reward_gold} Vàng, +{reward_exp} EXP cho {self.active_beast().name}!")
