@@ -28,6 +28,7 @@ def get_default_data():
     
     return {
         "gold": 250,
+        "player_gender": None,
         "max_unlocked_stage": 1,
         "active_beast_idx": 0,
         "beasts": [starter],
@@ -40,6 +41,7 @@ def save_game(data):
     try:
         save_dict = {
             "gold": data["gold"],
+            "player_gender": data.get("player_gender"),
             "max_unlocked_stage": data["max_unlocked_stage"],
             "active_beast_idx": data["active_beast_idx"],
             "beasts": [b.to_dict() for b in data["beasts"]],
@@ -79,6 +81,7 @@ def load_game():
         
         return {
             "gold": raw.get("gold", 250),
+            "player_gender": raw.get("player_gender"),
             "max_unlocked_stage": raw.get("max_unlocked_stage", 1),
             "active_beast_idx": max(0, min(len(beasts) - 1, int(raw.get("active_beast_idx", 0)))),
             "beasts": beasts,

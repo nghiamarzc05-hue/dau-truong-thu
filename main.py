@@ -18,6 +18,7 @@ from graphics import (
 )
 from sound_gen import SoundManager
 from save_manager import save_game, load_game, get_default_data, SAVE_FILE
+from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN
 
 SCREEN_WIDTH = 1140
 SCREEN_HEIGHT = 740
@@ -63,6 +64,20 @@ class Game:
         self.plots = self.data["plots"]
         self.inventory = self.data["inventory"]
         self.max_unlocked_stage = self.data["max_unlocked_stage"]
+        self.player_gender = self.data.get("player_gender") or "nam"
+
+        # World map (free-roam story mode)
+        self.world = None
+        self._minimap = None
+        self.wx, self.wy = float(WORLD_SPAWN[0]), float(WORLD_SPAWN[1])
+        self.wdir = "down"
+        self.wmoving = False
+        self.wbob = 0.0
+        self.wtrail = []
+        self.world_near = None
+        self.battle_return = "ARENA_SELECT"
+        self._hero_cache = {}
+        self._char_rects = {}
 
         # Ensure all beasts have stage attribute
         for b in self.beasts:
@@ -181,6 +196,7 @@ class Game:
 
     def save(self):
         self.data["gold"] = self.gold
+        self.data["player_gender"] = self.player_gender
         self.data["beasts"] = self.beasts
         self.data["active_beast_idx"] = self.active_beast_idx
         self.data["plots"] = self.plots
@@ -198,6 +214,7 @@ class Game:
         self.data["active_beast_idx"] = self.active_beast_idx
         self.data["plots"] = self.plots
         self.data["inventory"] = self.inventory
+        self.data["player_gender"] = self.player_gender
         self.data["max_unlocked_stage"] = self.max_unlocked_stage
         if save_game(self.data):
             self.saved_timer = 2.5
@@ -219,10 +236,14 @@ class Game:
         self.battle_enemy = None
         self.battle_result = None
         self.confirm_new_game = False
-        self.state = "FARM"
+        self.player_gender = "nam"
+        self.wx, self.wy = float(WORLD_SPAWN[0]), float(WORLD_SPAWN[1])
+        self.wtrail = []
+        self.wdir = "down"
+        self.state = "CHAR_SELECT"
         self.sound.play_bgm("farm")
         self.autosave()
-        self.show_toast("Chào mừng đến Nông Trại Chiến Thú! Hãy trồng linh quả đầu tiên của bạn.")
+        self.show_toast("Hãy chọn nhân vật của bạn!")
 
     def run(self):
         running = True
@@ -285,6 +306,9 @@ class Game:
 
             for spore in self.ambient_spores:
                 spore.update(dt)
+
+            if self.state == "WORLD":
+                self.update_world(dt)
 
             self.particles = [p for p in self.particles if p.update(dt)]
             self.shockwaves = [sw for sw in self.shockwaves if sw.update(dt)]
@@ -403,6 +427,13 @@ class Game:
             self.show_guide = not self.show_guide
             self.sound.play("click")
             return
+        if key == pygame.K_m and self.state in ("FARM", "SANCTUARY", "ARENA_SELECT", "SHOP"):
+            self.state = "WORLD"
+            self.sound.play("click")
+            return
+        if key == pygame.K_e and self.state == "WORLD":
+            self.world_interact()
+            return
         if key == pygame.K_ESCAPE:
             if self.show_guide:
                 self.show_guide = False
@@ -484,6 +515,19 @@ class Game:
             self.handle_menu_click(x, y)
             return
 
+        # Character select has its own cards
+        if self.state == "CHAR_SELECT":
+            self.handle_char_select_click(x, y)
+            return
+
+        # "Out to world map" button on the hub screens
+        if self.state in ("FARM", "SANCTUARY", "ARENA_SELECT", "SHOP"):
+            if 946 <= x <= 1120 and 672 <= y <= 718:
+                self.state = "WORLD"
+                self.sound.play_bgm("farm")
+                self.sound.play("click")
+                return
+
         # If Hatching Modal is active
         if self.hatching_egg is not None:
             if self.hatched_beast is None:
@@ -555,7 +599,7 @@ class Game:
                 continue
             if key == "continue":
                 if self.has_save():
-                    self.state = "FARM"
+                    self.state = "WORLD"
                     self.sound.play_bgm("farm")
                     self.sound.play("click")
                 else:
@@ -1161,6 +1205,7 @@ class Game:
             if bx <= x <= bx + card_w and by <= y <= by + card_h:
                 stage_num = stage_info["stage"]
                 if stage_num <= self.max_unlocked_stage:
+                    self.battle_return = "ARENA_SELECT"
                     self.start_battle(stage_info)
                 else:
                     self.show_toast("Ải này đang bị khóa! Vượt qua các ải trước để mở khóa.")
@@ -1197,7 +1242,7 @@ class Game:
     def handle_battle_click(self, x, y):
         if self.battle_result is not None:
             if 470 <= x <= 670 and 480 <= y <= 535:
-                self.state = "ARENA_SELECT"
+                self.state = self.battle_return
                 self.sound.play_bgm("farm")
                 self.sound.play("click")
             return
@@ -1258,7 +1303,7 @@ class Game:
             self.battle_log.append("Bạn đã chủ động rút lui an toàn.")
             self.projectiles.clear()
             self.shockwaves.clear()
-            self.state = "ARENA_SELECT"
+            self.state = self.battle_return
             self.sound.play_bgm("farm")
             self.sound.play("click")
             return
@@ -1687,6 +1732,10 @@ class Game:
 
         if self.state == "MENU":
             self.draw_menu()
+        elif self.state == "CHAR_SELECT":
+            self.draw_char_select()
+        elif self.state == "WORLD":
+            self.draw_world()
         elif self.state == "FARM":
             self.draw_farm(ox, oy)
         elif self.state == "SANCTUARY":
@@ -1712,8 +1761,17 @@ class Game:
         for ft in self.floating_texts:
             ft.draw(self.screen, self.font_cache)
 
-        if self.state != "MENU":
+        if self.state not in ("MENU", "WORLD", "CHAR_SELECT"):
             self.draw_top_bar()
+
+            # "Out to world map" button on the hub screens
+            if self.state in ("FARM", "SANCTUARY", "ARENA_SELECT", "SHOP"):
+                _mr = (946, 672, 174, 46)
+                _mh = (_mr[0] <= self.mouse_pos[0] <= _mr[0] + _mr[2] and _mr[1] <= self.mouse_pos[1] <= _mr[1] + _mr[3])
+                UIRenderer.draw_button(
+                    self.screen, _mr, "Ra Map (M)", self.font_cache.get(15, bold=True), is_hover=_mh,
+                    bg_color=(30, 84, 52), border_color=(90, 200, 130), text_color=(200, 255, 220), radius=10,
+                )
 
             # Small "saved" tick so the player knows progress is safe
             if self.saved_timer > 0:
@@ -1750,6 +1808,246 @@ class Game:
             self.screen.blit(_fade, (0, 0))
 
         pygame.display.flip()
+
+    # ==================== WORLD MAP (FREE-ROAM) ====================
+    def ensure_world(self):
+        if self.world is None:
+            self.world = WorldMap()
+            self._minimap = pygame.transform.smoothscale(self.world.surface, (168, 126))
+        return self.world
+
+    def hero_sprite(self, gender, direction, height=88):
+        key = (gender, direction, height)
+        if key in self._hero_cache:
+            return self._hero_cache[key]
+        path = os.path.join(os.path.dirname(__file__), "assets", "images", f"hero_{gender}_{direction}.png")
+        try:
+            img = pygame.image.load(path).convert_alpha()
+            w = max(1, int(img.get_width() * height / img.get_height()))
+            img = pygame.transform.smoothscale(img, (w, height))
+        except Exception:
+            img = pygame.Surface((54, height), pygame.SRCALPHA)
+            pygame.draw.ellipse(img, (240, 190, 120), (7, 0, 40, 40))
+            pygame.draw.rect(img, (70, 130, 200), (12, 38, 30, height - 38), border_radius=8)
+        self._hero_cache[key] = img
+        return img
+
+    def _world_feet(self, x, y):
+        return pygame.Rect(int(x) - 15, int(y) - 7, 30, 14)
+
+    def update_world(self, dt):
+        world = self.ensure_world()
+        keys = pygame.key.get_pressed()
+        dx = int(keys[pygame.K_d] or keys[pygame.K_RIGHT]) - int(keys[pygame.K_a] or keys[pygame.K_LEFT])
+        dy = int(keys[pygame.K_s] or keys[pygame.K_DOWN]) - int(keys[pygame.K_w] or keys[pygame.K_UP])
+        self.wmoving = (dx != 0 or dy != 0)
+        if self.wmoving:
+            length = math.hypot(dx, dy)
+            speed = 268.0
+            vx, vy = dx / length * speed * dt, dy / length * speed * dt
+            if abs(dx) >= abs(dy) and dx != 0:
+                self.wdir = "right" if dx > 0 else "left"
+            elif dy != 0:
+                self.wdir = "down" if dy > 0 else "up"
+            nx = min(max(self.wx + vx, 30), WORLD_W - 30)
+            if not any(self._world_feet(nx, self.wy).colliderect(c) for c in world.colliders):
+                self.wx = nx
+            ny = min(max(self.wy + vy, 60), WORLD_H - 16)
+            if not any(self._world_feet(self.wx, ny).colliderect(c) for c in world.colliders):
+                self.wy = ny
+            self.wbob += dt * 11.0
+        self.wtrail.append((self.wx, self.wy))
+        if len(self.wtrail) > 110:
+            self.wtrail = self.wtrail[-110:]
+
+        feet = self._world_feet(self.wx, self.wy)
+        self.world_near = None
+        if feet.colliderect(world.farm_zone):
+            self.world_near = ("FARM", None)
+        else:
+            for g in world.gates:
+                if feet.colliderect(g["zone"]):
+                    self.world_near = ("STAGE", g["stage"])
+                    break
+
+    def world_interact(self):
+        if not self.world_near:
+            return
+        kind, payload = self.world_near
+        if kind == "FARM":
+            self.state = "FARM"
+            self.sound.play_bgm("farm")
+            self.sound.play("click")
+            return
+        stage_info = DUNGEON_STAGES[payload - 1]
+        if payload <= self.max_unlocked_stage:
+            self.battle_return = "WORLD"
+            self.start_battle(stage_info)
+        else:
+            self.show_toast("Hắc Vụ phong ấn nơi này! Hãy thắng ải trước để mở đường.")
+            self.sound.play("click")
+
+    def _pet_follower_pos(self):
+        if len(self.wtrail) > 30:
+            return self.wtrail[-30]
+        return (self.wx - 46, self.wy + 6)
+
+    def draw_world(self):
+        world = self.ensure_world()
+        cam_x = int(min(max(self.wx - SCREEN_WIDTH / 2, 0), WORLD_W - SCREEN_WIDTH))
+        cam_y = int(min(max(self.wy - SCREEN_HEIGHT / 2, 0), WORLD_H - SCREEN_HEIGHT))
+        self.screen.blit(world.surface, (0, 0), pygame.Rect(cam_x, cam_y, SCREEN_WIDTH, SCREEN_HEIGHT))
+        t = self.anim_time
+        f_plate = self.font_cache.get(13, bold=True)
+
+        def plate(cx, cy, text, border, text_col=(255, 255, 255)):
+            surf = f_plate.render(text, True, text_col)
+            r = pygame.Rect(cx - surf.get_width() // 2 - 9, cy - 11, surf.get_width() + 18, 22)
+            bg = pygame.Surface((r.w, r.h), pygame.SRCALPHA)
+            pygame.draw.rect(bg, (10, 14, 24, 205), (0, 0, r.w, r.h), border_radius=8)
+            self.screen.blit(bg, r.topleft)
+            pygame.draw.rect(self.screen, border, r, 1, border_radius=8)
+            self.screen.blit(surf, (cx - surf.get_width() // 2, cy - surf.get_height() // 2))
+
+        # Farm plate
+        fx, fy = 300 - cam_x, 1540 - 128 - cam_y
+        if -80 < fx < SCREEN_WIDTH + 80 and -40 < fy < SCREEN_HEIGHT + 40:
+            plate(fx, fy, "Nông Trại Của Bạn", (120, 220, 140))
+
+        # Gates: name plates + dark fog on locked ones
+        for g in world.gates:
+            stage_info = DUNGEON_STAGES[g["stage"] - 1]
+            elem = stage_info["enemy"]().element
+            ecol = ELEMENT_COLORS.get(elem, (200, 200, 200))
+            sx, sy = g["x"] - cam_x, g["y"] - cam_y
+            if not (-160 < sx < SCREEN_WIDTH + 160 and -160 < sy < SCREEN_HEIGHT + 160):
+                continue
+            locked = g["stage"] > self.max_unlocked_stage
+            if locked:
+                fog = pygame.Surface((230, 190), pygame.SRCALPHA)
+                for i in range(6):
+                    ox = 115 + int(46 * math.sin(t * 0.9 + i * 1.7))
+                    oy = 92 + int(30 * math.cos(t * 0.7 + i * 2.3))
+                    pygame.draw.circle(fog, (26, 12, 44, 105), (ox, oy), 52 - i * 4)
+                self.screen.blit(fog, (sx - 115, sy - 128))
+            plate(sx, sy - 138, f"{g['stage']}. {stage_info['name']}", (90, 95, 115) if locked else ecol,
+                  (150, 155, 170) if locked else (255, 255, 255))
+
+        # Pet follower + player (drawn back-to-front by y)
+        pet_x, pet_y = self._pet_follower_pos()
+        beast = self.active_beast()
+        frames = BeastRenderer._load_turntable_frames(beast.element, beast.stage)
+        pet_img = None
+        if frames:
+            fr = frames[0]
+            pet_img = pygame.transform.smoothscale(fr, (60, 60))
+        bob_p = int(math.sin(t * 6.0) * 2.5)
+        bob_h = int(abs(math.sin(self.wbob)) * 5) if self.wmoving else int(math.sin(t * 2.2) * 1.5)
+        hero = self.hero_sprite("boy" if self.player_gender == "nam" else "girl", self.wdir, 88)
+
+        def draw_pet():
+            sx, sy = int(pet_x - cam_x), int(pet_y - cam_y)
+            pygame.draw.ellipse(self.screen, (0, 0, 0, 70), (sx - 20, sy - 4, 40, 10))
+            if pet_img:
+                self.screen.blit(pet_img, (sx - 30, sy - 58 + bob_p))
+
+        def draw_hero():
+            sx, sy = int(self.wx - cam_x), int(self.wy - cam_y)
+            pygame.draw.ellipse(self.screen, (0, 0, 0, 80), (sx - 19, sy - 4, 38, 10))
+            self.screen.blit(hero, (sx - hero.get_width() // 2, sy - 86 - bob_h))
+
+        if pet_y <= self.wy:
+            draw_pet(); draw_hero()
+        else:
+            draw_hero(); draw_pet()
+
+        # HUD: title + gold
+        f_hud = self.font_cache.get(15, bold=True)
+        title = f_hud.render("Thung Lũng Linh Thú", True, (255, 240, 190))
+        hud_bg = pygame.Surface((title.get_width() + 26, 34), pygame.SRCALPHA)
+        pygame.draw.rect(hud_bg, (10, 14, 24, 200), (0, 0, hud_bg.get_width(), 34), border_radius=9)
+        self.screen.blit(hud_bg, (12, 12))
+        self.screen.blit(title, (25, 19))
+        gold = f_hud.render(f"{self.gold} Vàng", True, COLOR_GOLD)
+        self.screen.blit(gold, (25, 52))
+
+        # Minimap
+        mm = pygame.Rect(SCREEN_WIDTH - 182, 12, 168, 126)
+        pygame.draw.rect(self.screen, (8, 10, 18), mm.inflate(6, 6), border_radius=8)
+        self.screen.blit(self._minimap, mm.topleft)
+        pygame.draw.rect(self.screen, (120, 130, 155), mm.inflate(6, 6), 1, border_radius=8)
+        sc_x, sc_y = 168 / WORLD_W, 126 / WORLD_H
+        pygame.draw.circle(self.screen, (110, 255, 150), (mm.x + int(300 * sc_x), mm.y + int(1540 * sc_y)), 3)
+        for g in world.gates:
+            col = (150, 155, 170) if g["stage"] > self.max_unlocked_stage else (255, 215, 90)
+            pygame.draw.circle(self.screen, col, (mm.x + int(g["x"] * sc_x), mm.y + int(g["y"] * sc_y)), 3)
+        if int(t * 2.4) % 2 == 0:
+            pygame.draw.circle(self.screen, (255, 255, 255), (mm.x + int(self.wx * sc_x), mm.y + int(self.wy * sc_y)), 4)
+        pygame.draw.circle(self.screen, (255, 90, 90), (mm.x + int(self.wx * sc_x), mm.y + int(self.wy * sc_y)), 2)
+
+        # Hint + interact prompt
+        f_hint = self.font_cache.get(13)
+        hint = f_hint.render("WASD / phím mũi tên: di chuyển  •  E: tương tác", True, (225, 232, 245))
+        hb = pygame.Surface((hint.get_width() + 20, 26), pygame.SRCALPHA)
+        pygame.draw.rect(hb, (10, 14, 24, 170), (0, 0, hb.get_width(), 26), border_radius=8)
+        self.screen.blit(hb, (12, SCREEN_HEIGHT - 38))
+        self.screen.blit(hint, (22, SCREEN_HEIGHT - 33))
+
+        if self.world_near:
+            kind, payload = self.world_near
+            if kind == "FARM":
+                msg = "E — Vào Nông Trại"
+            else:
+                si = DUNGEON_STAGES[payload - 1]
+                msg = (f"E — Thách đấu: {si['name']}" if payload <= self.max_unlocked_stage
+                       else f"{si['name']} — đang bị Hắc Vụ phong ấn")
+            f_pr = self.font_cache.get(17, bold=True)
+            surf = f_pr.render(msg, True, (255, 244, 200))
+            r = pygame.Rect(SCREEN_WIDTH // 2 - surf.get_width() // 2 - 16, SCREEN_HEIGHT - 92, surf.get_width() + 32, 40)
+            pb = pygame.Surface((r.w, r.h), pygame.SRCALPHA)
+            pygame.draw.rect(pb, (16, 20, 34, 225), (0, 0, r.w, r.h), border_radius=11)
+            self.screen.blit(pb, r.topleft)
+            pygame.draw.rect(self.screen, COLOR_GOLD, r, 2, border_radius=11)
+            self.screen.blit(surf, (SCREEN_WIDTH // 2 - surf.get_width() // 2, SCREEN_HEIGHT - 82))
+
+    # ==================== CHARACTER SELECT ====================
+    def draw_char_select(self):
+        self.screen.fill((13, 18, 30))
+        f_title = self.font_cache.get(32, bold=True)
+        title = f_title.render("Chọn Nhân Vật Của Bạn", True, COLOR_GOLD)
+        self.screen.blit(title, (SCREEN_WIDTH // 2 - title.get_width() // 2, 56))
+        f_sub = self.font_cache.get(16)
+        sub = f_sub.render("Người bạn đồng hành sẽ cùng bạn khám phá Thung Lũng Linh Thú", True, COLOR_TEXT_MUTED)
+        self.screen.blit(sub, (SCREEN_WIDTH // 2 - sub.get_width() // 2, 104))
+
+        cards = [
+            ("nam", (170, 160, 360, 430), "NAM", "Thiếu niên chăn thú quyết tâm"),
+            ("nu", (610, 160, 360, 430), "NỮ", "Thiếu nữ chăn thú lanh lợi"),
+        ]
+        self._char_rects = {}
+        f_name = self.font_cache.get(24, bold=True)
+        f_desc = self.font_cache.get(15)
+        for gender, rect, label, desc in cards:
+            self._char_rects[gender] = rect
+            hover = (rect[0] <= self.mouse_pos[0] <= rect[0] + rect[2] and rect[1] <= self.mouse_pos[1] <= rect[1] + rect[3])
+            UIRenderer.draw_card(self.screen, rect, is_hover=hover, is_active=hover, active_border_color=COLOR_GOLD, radius=16)
+            sprite = self.hero_sprite("boy" if gender == "nam" else "girl", "down", 300)
+            self.screen.blit(sprite, (rect[0] + rect[2] // 2 - sprite.get_width() // 2, rect[1] + 26))
+            name = f_name.render(label, True, COLOR_GOLD if hover else COLOR_TEXT_WHITE)
+            self.screen.blit(name, (rect[0] + rect[2] // 2 - name.get_width() // 2, rect[1] + 338))
+            d = f_desc.render(desc, True, COLOR_TEXT_MUTED)
+            self.screen.blit(d, (rect[0] + rect[2] // 2 - d.get_width() // 2, rect[1] + 376))
+
+    def handle_char_select_click(self, x, y):
+        for gender, rect in self._char_rects.items():
+            if rect[0] <= x <= rect[0] + rect[2] and rect[1] <= y <= rect[1] + rect[3]:
+                self.player_gender = gender
+                self.autosave()
+                self.state = "WORLD"
+                self.sound.play_bgm("farm")
+                self.sound.play("win")
+                self.show_toast("Chào mừng đến Thung Lũng Linh Thú! Đi tới các cổng để bắt đầu hành trình.")
+                return
 
     def draw_top_bar(self):
         # Royal Dark Glass Header with Golden Trim
