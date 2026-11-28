@@ -208,6 +208,14 @@ class Particle:
         self.shape = shape
 
     def update(self, dt):
+        # Sparks fall under light gravity, soft particles drift upward;
+        # both slow down a little so bursts settle instead of flying linearly.
+        if self.shape == "spark":
+            self.vy += 3.2 * dt
+        else:
+            self.vy -= 0.6 * dt
+        drag = max(0.0, 1.0 - 1.4 * dt)
+        self.vx *= drag
         self.x += self.vx * dt * 60
         self.y += self.vy * dt * 60
         self.lifespan -= dt
@@ -217,23 +225,27 @@ class Particle:
         alpha_factor = max(0.0, self.lifespan / self.max_lifespan)
         curr_size = max(1, int(self.size * alpha_factor))
         r, g, b = self.color
-        c = (
-            min(255, int(r * alpha_factor + 35)),
-            min(255, int(g * alpha_factor + 35)),
-            min(255, int(b * alpha_factor + 35))
-        )
-
+        alpha = int(255 * alpha_factor)
+        if alpha <= 0:
+            return
+        pad = int(curr_size * 2.6) + 2
+        surf = pygame.Surface((pad * 2, pad * 2), pygame.SRCALPHA)
+        cx = cy = pad
         if self.shape == "circle":
-            pygame.draw.circle(surface, c, (int(self.x), int(self.y)), curr_size)
+            pygame.draw.circle(surf, (r, g, b, int(alpha * 0.35)), (cx, cy), int(curr_size * 1.9))
+            pygame.draw.circle(surf, (r, g, b, alpha), (cx, cy), curr_size)
         elif self.shape == "spark":
             points = [
-                (self.x, self.y - curr_size * 2.2),
-                (self.x + curr_size * 1.1, self.y),
-                (self.x, self.y + curr_size * 2.2),
-                (self.x - curr_size * 1.1, self.y)
+                (cx, cy - curr_size * 2.2),
+                (cx + curr_size * 1.1, cy),
+                (cx, cy + curr_size * 2.2),
+                (cx - curr_size * 1.1, cy)
             ]
-            pygame.draw.polygon(surface, c, points)
-            pygame.draw.circle(surface, (255, 255, 255), (int(self.x), int(self.y)), max(1, curr_size // 2))
+            pygame.draw.polygon(surf, (r, g, b, alpha), points)
+            pygame.draw.circle(surf, (255, 255, 255, alpha), (cx, cy), max(1, curr_size // 2))
+        else:
+            pygame.draw.circle(surf, (r, g, b, alpha), (cx, cy), curr_size)
+        surface.blit(surf, (int(self.x - pad), int(self.y - pad)))
 
 
 class ShockwaveRing:
@@ -282,15 +294,20 @@ class FloatingText:
         self.lifespan = 1.3
         self.max_lifespan = 1.3
         self.vy = -48
+        self.age = 0.0
 
     def update(self, dt):
+        self.age += dt
         self.y += self.vy * dt
         self.vy += 22 * dt
         self.lifespan -= dt
         return self.lifespan > 0
 
     def draw(self, surface, font_cache):
-        font = font_cache.get(self.size + (3 if self.is_crit else 0), bold=True)
+        # Pop-in: starts oversized and settles in ~0.18s so crits feel punchy
+        pop_t = min(1.0, self.age / 0.18)
+        pop_extra = int((1.0 - pop_t) * (12 if self.is_crit else 5))
+        font = font_cache.get(self.size + (3 if self.is_crit else 0) + pop_extra, bold=True)
         # Smooth alpha fade out without popping abruptly
         alpha = int(255 * min(1.0, max(0.0, self.lifespan / 0.45)))
         outline_col = (6, 8, 14)
@@ -745,14 +762,40 @@ class UIRenderer:
             surface.blit(sh, (tx_x + 1, tx_y + 1))
             surface.blit(tx, (tx_x, tx_y))
 
+    _vignette_cache = {}
+
     @staticmethod
-    def draw_gradient_bar(surface, x, y, w, h, pct, color_bright, color_dark, text, font_cache):
+    def draw_vignette(surface, w, h, strength=52, color=(0, 0, 0)):
+        """Soft dark edges that focus the eye on the centre of the scene."""
+        # Quantize strength so animated pulses do not flood the cache
+        strength = int(int(strength) / 16) * 16
+        key = (int(w), int(h), strength, tuple(color))
+        vig = UIRenderer._vignette_cache.get(key)
+        if vig is None:
+            if len(UIRenderer._vignette_cache) > 10:
+                UIRenderer._vignette_cache.clear()
+            vig = pygame.Surface((int(w), int(h)), pygame.SRCALPHA)
+            steps = 18
+            band = max(24, int(min(w, h) * 0.16))
+            for i in range(steps):
+                a = int(strength * (1.0 - i / steps) ** 2)
+                inset = int(band * i / steps)
+                pygame.draw.rect(vig, (color[0], color[1], color[2], a), (0, inset, int(w), 2))
+                pygame.draw.rect(vig, (color[0], color[1], color[2], a), (0, int(h) - inset - 2, int(w), 2))
+                pygame.draw.rect(vig, (color[0], color[1], color[2], a), (inset, 0, 2, int(h)))
+                pygame.draw.rect(vig, (color[0], color[1], color[2], a), (int(w) - inset - 2, 0, 2, int(h)))
+            UIRenderer._vignette_cache[key] = vig
+        surface.blit(vig, (0, 0))
+
+    @staticmethod
+    def draw_gradient_bar(surface, x, y, w, h, pct, color_bright, color_dark, text, font_cache, anim_time=0.0):
         x, y, w, h = int(x), int(y), int(w), int(h)
+        pct = max(0.0, min(1.0, pct))
         radius = max(4, h // 2)
         # Deep recessed trough
         pygame.draw.rect(surface, (10, 14, 22), (x, y, w, h), border_radius=radius)
 
-        fill_w = int(w * max(0.0, min(1.0, pct)))
+        fill_w = int(w * pct)
         if fill_w > 0:
             fill_w = max(radius * 2, fill_w) if pct > 0.04 else fill_w
             pygame.draw.rect(surface, color_dark, (x, y, fill_w, h), border_radius=radius)
@@ -761,6 +804,19 @@ class UIRenderer:
             # Specular streak
             if fill_w > 16:
                 pygame.draw.line(surface, (255, 255, 255), (x + 6, y + 2), (x + fill_w - 6, y + 2), 1)
+            # Travelling shine sweep across the filled part
+            if fill_w > 30:
+                sweep = (anim_time * 55.0) % (fill_w + 70) - 35
+                shine = pygame.Surface((18, h), pygame.SRCALPHA)
+                pygame.draw.rect(shine, (255, 255, 255, 42), (6, 0, 5, h))
+                pygame.draw.rect(shine, (255, 255, 255, 20), (12, 0, 3, h))
+                surface.blit(shine, (int(x + sweep), y))
+            # Low-HP warning pulse
+            if 0.0 < pct <= 0.3:
+                pulse = int(46 + 38 * math.sin(anim_time * 7.0))
+                low = pygame.Surface((fill_w, h), pygame.SRCALPHA)
+                pygame.draw.rect(low, (255, 45, 45, max(0, pulse)), (0, 0, fill_w, h), border_radius=radius)
+                surface.blit(low, (x, y))
 
         # Segment tick marks for RPG polish
         for seg in (0.25, 0.5, 0.75):

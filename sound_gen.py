@@ -198,6 +198,7 @@ class SoundManager:
     def __init__(self):
         self.sounds = {}
         self.enabled = True
+        self.sfx_enabled = True
         self.music_enabled = True
         self.current_bgm = None
         self.farm_bgm_path = None
@@ -243,7 +244,7 @@ class SoundManager:
             print(f"Error building BGM: {e}")
 
     def play(self, sound_name):
-        if not self.enabled:
+        if not self.enabled or not self.sfx_enabled:
             return
         snd = self.sounds.get(sound_name)
         if snd:
@@ -268,6 +269,10 @@ class SoundManager:
                 self.current_bgm = bgm_type
             except Exception as e:
                 print(f"Error playing BGM: {e}")
+
+    def toggle_sfx(self):
+        self.sfx_enabled = not self.sfx_enabled
+        return self.sfx_enabled
 
     def toggle_music(self):
         self.music_enabled = not self.music_enabled

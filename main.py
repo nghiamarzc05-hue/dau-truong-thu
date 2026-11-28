@@ -17,7 +17,7 @@ from graphics import (
     COLOR_MP_BLUE, COLOR_MP_BLUE_DARK, COLOR_EXP_PURPLE
 )
 from sound_gen import SoundManager
-from save_manager import save_game, load_game
+from save_manager import save_game, load_game, get_default_data, SAVE_FILE
 
 SCREEN_WIDTH = 1140
 SCREEN_HEIGHT = 740
@@ -69,9 +69,16 @@ class Game:
             if not hasattr(b, "stage"):
                 b.stage = 1
 
-        # Game state: "FARM", "SANCTUARY", "ARENA_SELECT", "BATTLE", "SHOP"
-        self.state = "FARM"
+        # Game state: "MENU", "FARM", "SANCTUARY", "ARENA_SELECT", "BATTLE", "SHOP"
+        self.state = "MENU"
         self.mouse_pos = (0, 0)
+        self.show_guide = False
+        self.confirm_new_game = False
+        self.battle_speed = 1
+        self.saved_timer = 0.0
+        self.is_fullscreen = False
+        self._menu_rects = {}
+        self._confirm_rects = {}
         
         # Modals
         self.show_skill_modal = False
@@ -92,6 +99,13 @@ class Game:
         self.player_hit_anim = 0.0
         self.enemy_hit_anim = 0.0
         self.battle_result = None
+        self.hit_flash = 0.0
+        self.hit_flash_color = (255, 255, 255)
+        self._hp_disp = {}
+        self.hit_stop = 0.0
+        self.battle_intro = 0.0
+        self._fade_timer = 0.0
+        self._last_state = self.state
 
         # Visual Effects & Pagination State
         self.particles = []
@@ -157,6 +171,14 @@ class Game:
     def trigger_shake(self, intensity=6.0):
         self.screen_shake = intensity
 
+    def trigger_hit_flash(self, color=(255, 255, 255), duration=0.16):
+        self.hit_flash = max(self.hit_flash, duration)
+        self.hit_flash_color = color
+
+    def _display_hp(self, beast):
+        """Smoothed HP value for the bar, so health drains instead of teleporting."""
+        return self._hp_disp.get(id(beast), float(beast.hp))
+
     def save(self):
         self.data["gold"] = self.gold
         self.data["beasts"] = self.beasts
@@ -165,13 +187,62 @@ class Game:
         self.data["inventory"] = self.inventory
         self.data["max_unlocked_stage"] = self.max_unlocked_stage
         save_game(self.data)
+        self.saved_timer = 2.5
         self.show_toast("Đã lưu tiến trình thành công!")
         self.sound.play("click")
+
+    def autosave(self):
+        """Silent save after big moments (evolution), with a small on-screen tick."""
+        self.data["gold"] = self.gold
+        self.data["beasts"] = self.beasts
+        self.data["active_beast_idx"] = self.active_beast_idx
+        self.data["plots"] = self.plots
+        self.data["inventory"] = self.inventory
+        self.data["max_unlocked_stage"] = self.max_unlocked_stage
+        if save_game(self.data):
+            self.saved_timer = 2.5
+
+    def has_save(self):
+        return os.path.exists(SAVE_FILE)
+
+    def start_new_game(self):
+        self.data = get_default_data()
+        self.gold = self.data["gold"]
+        self.beasts = self.data["beasts"]
+        self.active_beast_idx = self.data["active_beast_idx"]
+        self.plots = self.data["plots"]
+        self.inventory = self.data["inventory"]
+        self.max_unlocked_stage = self.data["max_unlocked_stage"]
+        for b in self.beasts:
+            if not hasattr(b, "stage"):
+                b.stage = 1
+        self.battle_enemy = None
+        self.battle_result = None
+        self.confirm_new_game = False
+        self.state = "FARM"
+        self.sound.play_bgm("farm")
+        self.autosave()
+        self.show_toast("Chào mừng đến Nông Trại Chiến Thú! Hãy trồng linh quả đầu tiên của bạn.")
 
     def run(self):
         running = True
         while running:
             dt = self.clock.tick(FPS) / 1000.0
+            # Hit-stop: on a crit the whole world slows to a crawl for a beat
+            if self.hit_stop > 0:
+                self.hit_stop -= dt
+                dt *= 0.07
+            if self.state == "BATTLE" and self.battle_speed == 2:
+                dt *= 2.0
+            if self.saved_timer > 0:
+                self.saved_timer = max(0.0, self.saved_timer - dt)
+            if self.battle_intro > 0:
+                self.battle_intro = max(0.0, self.battle_intro - dt)
+            if self.state != self._last_state:
+                self._last_state = self.state
+                self._fade_timer = 0.28
+            if self._fade_timer > 0:
+                self._fade_timer = max(0.0, self._fade_timer - dt)
             self.anim_time += dt
             self.mouse_pos = pygame.mouse.get_pos()
 
@@ -182,6 +253,26 @@ class Game:
                 self.player_hit_anim = max(0.0, self.player_hit_anim - dt)
             if self.enemy_hit_anim > 0:
                 self.enemy_hit_anim = max(0.0, self.enemy_hit_anim - dt)
+            if self.hit_flash > 0:
+                self.hit_flash = max(0.0, self.hit_flash - dt)
+
+            # Smooth HP bars + ambient elemental embers while in battle
+            if self.state == "BATTLE" and self.battle_enemy is not None:
+                for _beast in (self.active_beast(), self.battle_enemy):
+                    _key = id(_beast)
+                    _cur = self._hp_disp.get(_key, float(_beast.hp))
+                    _diff = float(_beast.hp) - _cur
+                    _cur += _diff * min(1.0, dt * 6.0) if abs(_diff) > 0.5 else float(_beast.hp)
+                    self._hp_disp[_key] = _cur
+                if random.random() < dt * 7.0:
+                    _src = random.choice([(310, 390), (830, 390)])
+                    _elem = self.active_beast().element if _src[0] < 500 else self.battle_enemy.element
+                    _col = ELEMENT_COLORS.get(_elem, (255, 200, 90))
+                    self.spawn_particles(_src[0] + random.uniform(-70, 70), _src[1], _col, count=1, speed=0.7)
+                # Victory confetti rain while the result modal is up
+                if self.battle_result == "win" and random.random() < dt * 22.0:
+                    _ccol = random.choice([COLOR_GOLD, (255, 120, 180), (110, 220, 255), (130, 255, 160)])
+                    self.spawn_particles(random.uniform(80, SCREEN_WIDTH - 80), 150, _ccol, count=3, speed=1.1, shape="spark")
 
             if self.pet_hop_timer > 0:
                 self.pet_hop_timer = max(0.0, self.pet_hop_timer - dt)
@@ -302,7 +393,25 @@ class Game:
 
     def handle_keydown(self, key):
         """Support intuitive keyboard shortcuts across modals, farm, sanctuary, and battle."""
+        if key == pygame.K_F11:
+            self.is_fullscreen = not self.is_fullscreen
+            flags = pygame.FULLSCREEN if self.is_fullscreen else 0
+            self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
+            self.show_toast("Đã bật toàn màn hình (F11 để tắt)" if self.is_fullscreen else "Đã tắt toàn màn hình")
+            return
+        if key in (pygame.K_h, pygame.K_F1):
+            self.show_guide = not self.show_guide
+            self.sound.play("click")
+            return
         if key == pygame.K_ESCAPE:
+            if self.show_guide:
+                self.show_guide = False
+                self.sound.play("click")
+                return
+            if self.confirm_new_game:
+                self.confirm_new_game = False
+                self.sound.play("click")
+                return
             if self.show_skill_modal:
                 self.show_skill_modal = False
                 self.sound.play("click")
@@ -351,6 +460,29 @@ class Game:
     # ==================== INPUT / CLICK HANDLING ====================
     def handle_click(self, pos):
         x, y = pos
+
+        # Guide overlay swallows clicks (click anywhere to close)
+        if self.show_guide:
+            self.show_guide = False
+            self.sound.play("click")
+            return
+
+        # New-game confirmation modal
+        if self.confirm_new_game:
+            yes = self._confirm_rects.get("yes")
+            no = self._confirm_rects.get("no")
+            if yes and yes[0] <= x <= yes[0] + yes[2] and yes[1] <= y <= yes[1] + yes[3]:
+                self.start_new_game()
+                self.sound.play("win")
+            elif no and no[0] <= x <= no[0] + no[2] and no[1] <= y <= no[1] + no[3]:
+                self.confirm_new_game = False
+                self.sound.play("click")
+            return
+
+        # Main menu has its own buttons and no top bar
+        if self.state == "MENU":
+            self.handle_menu_click(x, y)
+            return
 
         # If Hatching Modal is active
         if self.hatching_egg is not None:
@@ -415,6 +547,159 @@ class Game:
             self.handle_battle_click(x, y)
         elif self.state == "SHOP":
             self.handle_shop_click(x, y)
+
+    # ---------------- MAIN MENU / GUIDE ----------------
+    def handle_menu_click(self, x, y):
+        for key, rect in self._menu_rects.items():
+            if not (rect[0] <= x <= rect[0] + rect[2] and rect[1] <= y <= rect[1] + rect[3]):
+                continue
+            if key == "continue":
+                if self.has_save():
+                    self.state = "FARM"
+                    self.sound.play_bgm("farm")
+                    self.sound.play("click")
+                else:
+                    self.show_toast("Chưa có dữ liệu đã lưu — hãy bắt đầu Chơi Mới!")
+            elif key == "new":
+                if self.has_save():
+                    self.confirm_new_game = True
+                    self.sound.play("click")
+                else:
+                    self.start_new_game()
+                    self.sound.play("win")
+            elif key == "guide":
+                self.show_guide = True
+                self.sound.play("click")
+            elif key == "music":
+                is_on = self.sound.toggle_music()
+                if is_on:
+                    self.sound.play_bgm("battle" if self.state == "BATTLE" else "farm")
+                self.show_toast("Đã BẬT nhạc nền!" if is_on else "Đã TẮT nhạc nền.")
+            elif key == "sfx":
+                is_on = self.sound.toggle_sfx()
+                self.show_toast("Đã BẬT hiệu ứng âm thanh!" if is_on else "Đã TẮT hiệu ứng âm thanh.")
+                if is_on:
+                    self.sound.play("click")
+            elif key == "exit":
+                self.autosave()
+                pygame.quit()
+                sys.exit(0)
+            return
+
+    def draw_menu(self):
+        bg = self.img_loader.get("bg_farm")
+        if bg:
+            self.screen.blit(bg, (0, 0))
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((8, 12, 24, 165))
+        self.screen.blit(overlay, (0, 0))
+
+        f_title = self.font_cache.get(54, bold=True)
+        f_sub = self.font_cache.get(19, bold=True)
+        title = "NÔNG TRẠI CHIẾN THÚ"
+        t_sh = f_title.render(title, True, (5, 6, 12))
+        t_fg = f_title.render(title, True, COLOR_GOLD)
+        tx = (SCREEN_WIDTH - t_fg.get_width()) // 2
+        self.screen.blit(t_sh, (tx + 3, 74))
+        self.screen.blit(t_fg, (tx, 70))
+        sub = f_sub.render("Beast Farm & Arena — Trồng linh quả, nuôi linh thú, chinh phục đấu trường!", True, COLOR_TEXT_WHITE)
+        self.screen.blit(sub, ((SCREEN_WIDTH - sub.get_width()) // 2, 142))
+
+        # Showcase the player's lead beast on the right
+        try:
+            BeastRenderer.draw_beast(
+                self.screen, self.active_beast(), 862, 408, scale=1.55,
+                anim_time=self.anim_time, img_loader=self.img_loader, is_player=True
+            )
+        except Exception:
+            pass
+
+        has = self.has_save()
+        items = [
+            ("continue", "Chơi Tiếp" if has else "Chơi Tiếp (chưa có save)", (36, 122, 72) if has else (52, 58, 72), COLOR_HP_GREEN if has else (95, 105, 125)),
+            ("new", "Chơi Mới", (200, 138, 24), COLOR_GOLD),
+            ("guide", "Hướng Dẫn Chơi", (36, 78, 128), (90, 175, 245)),
+            ("music", f"Nhạc Nền: {'BẬT' if self.sound.music_enabled else 'TẮT'}", (36, 56, 92), (95, 185, 255)),
+            ("sfx", f"Âm Thanh: {'BẬT' if self.sound.sfx_enabled else 'TẮT'}", (36, 56, 92), (95, 185, 255)),
+            ("exit", "Thoát Game", (122, 38, 42), (230, 80, 85)),
+        ]
+        self._menu_rects = {}
+        bx, by, bw, bh, gap = 110, 218, 420, 54, 13
+        f_btn = self.font_cache.get(18, bold=True)
+        mx, my = self.mouse_pos
+        for i, (key, label, bgc, bdc) in enumerate(items):
+            rect = (bx, by + i * (bh + gap), bw, bh)
+            self._menu_rects[key] = rect
+            is_hover = rect[0] <= mx <= rect[0] + bw and rect[1] <= my <= rect[1] + bh
+            UIRenderer.draw_button(self.screen, rect, label, f_btn, is_hover=is_hover, bg_color=bgc, border_color=bdc, radius=12)
+
+        f_hint = self.font_cache.get(14, bold=True)
+        hint = "Phím tắt: 1–4 dùng chiêu • D phòng thủ • H hướng dẫn • F11 toàn màn hình • Space gặt nhanh"
+        h_surf = f_hint.render(hint, True, COLOR_TEXT_MUTED)
+        self.screen.blit(h_surf, ((SCREEN_WIDTH - h_surf.get_width()) // 2, SCREEN_HEIGHT - 38))
+
+    def draw_guide_modal(self):
+        dim = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        dim.fill((4, 6, 14, 215))
+        self.screen.blit(dim, (0, 0))
+        mw, mh = 840, 570
+        mx = (SCREEN_WIDTH - mw) // 2
+        my = (SCREEN_HEIGHT - mh) // 2
+        UIRenderer.draw_card(self.screen, (mx, my, mw, mh), is_active=True, active_border_color=COLOR_GOLD, radius=16)
+        f_t = self.font_cache.get(26, bold=True)
+        t = f_t.render("HƯỚNG DẪN CHƠI", True, COLOR_GOLD)
+        self.screen.blit(t, (mx + (mw - t.get_width()) // 2, my + 24))
+        lines = [
+            ("Mục tiêu", "Trồng linh quả ở Nông Trại → cho linh thú ăn để mạnh lên → thắng 8 ải Đấu Trường."),
+            ("Nông Trại", "Chọn hạt giống rồi nhấp ô đất để gieo, tưới nước cho cây lớn nhanh x3,"),
+            ("", "cây chín thì nhấp để thu hoạch. Phím Space: gặt nhanh tất cả."),
+            ("Kho Pet", "Cho ăn linh quả (+EXP & chỉ số), ấp trứng, tiến hóa khi đủ cấp, đổi bộ chiêu."),
+            ("Đấu Trường", "Mỗi lượt chọn 1 trong 4 chiêu (phím 1–4), D để phòng thủ, dùng bình hồi máu/mana khi cần."),
+            ("Khắc hệ x1.5", "Hỏa > Mộc > Thủy > Hỏa • Lôi mạnh với Thủy • Bóng Tối mạnh đều mọi hệ."),
+            ("Trạng thái", "Cháy: mất HP mỗi lượt • Đóng Băng: mất lượt • Tê Liệt: giảm 40% sức mạnh."),
+            ("Lưu game", "Game tự lưu khi thắng trận, ấp trứng, tiến hóa — hoặc bấm nút Lưu Game bất cứ lúc nào."),
+            ("Phím tắt", "H: hướng dẫn • F11: toàn màn hình • Esc: đóng bảng • Trong trận có nút Tốc Độ x2."),
+        ]
+        f_h = self.font_cache.get(16, bold=True)
+        f_b = self.font_cache.get(15)
+        ly = my + 74
+        for head, body in lines:
+            if head:
+                hs = f_h.render(head + ":", True, (140, 220, 255))
+                self.screen.blit(hs, (mx + 36, ly))
+                bs = f_b.render(body, True, COLOR_TEXT_WHITE)
+                self.screen.blit(bs, (mx + 36 + 150, ly + 1))
+            else:
+                bs = f_b.render(body, True, COLOR_TEXT_WHITE)
+                self.screen.blit(bs, (mx + 36 + 150, ly + 1))
+            ly += 34
+        f_c = self.font_cache.get(15, bold=True)
+        close = f_c.render("— Nhấp chuột hoặc nhấn Esc / H để đóng —", True, COLOR_GOLD)
+        self.screen.blit(close, (mx + (mw - close.get_width()) // 2, my + mh - 44))
+
+    def draw_confirm_new_game(self):
+        dim = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        dim.fill((4, 6, 14, 200))
+        self.screen.blit(dim, (0, 0))
+        mw, mh = 540, 250
+        mx = (SCREEN_WIDTH - mw) // 2
+        my = (SCREEN_HEIGHT - mh) // 2
+        UIRenderer.draw_card(self.screen, (mx, my, mw, mh), is_active=True, active_border_color=COLOR_HP_RED, radius=16)
+        f_t = self.font_cache.get(22, bold=True)
+        f_b = self.font_cache.get(16)
+        t = f_t.render("BẮT ĐẦU CHƠI MỚI?", True, (255, 130, 130))
+        self.screen.blit(t, (mx + (mw - t.get_width()) // 2, my + 30))
+        b1 = f_b.render("Dữ liệu hiện tại (vàng, linh thú, ải đã mở) sẽ bị XÓA", True, COLOR_TEXT_WHITE)
+        b2 = f_b.render("và thay bằng một hành trình mới từ đầu. Chắc chắn chứ?", True, COLOR_TEXT_WHITE)
+        self.screen.blit(b1, (mx + (mw - b1.get_width()) // 2, my + 78))
+        self.screen.blit(b2, (mx + (mw - b2.get_width()) // 2, my + 104))
+        f_btn = self.font_cache.get(17, bold=True)
+        yes = (mx + 60, my + 160, 180, 50)
+        no = (mx + mw - 240, my + 160, 180, 50)
+        self._confirm_rects = {"yes": yes, "no": no}
+        m_pos = self.mouse_pos
+        UIRenderer.draw_button(self.screen, yes, "Chơi Mới", f_btn, is_hover=(yes[0] <= m_pos[0] <= yes[0] + yes[2] and yes[1] <= m_pos[1] <= yes[1] + yes[3]), bg_color=(150, 45, 50), border_color=COLOR_HP_RED, radius=11)
+        UIRenderer.draw_button(self.screen, no, "Thôi, Quay Lại", f_btn, is_hover=(no[0] <= m_pos[0] <= no[0] + no[2] and no[1] <= m_pos[1] <= no[1] + no[3]), bg_color=(36, 122, 72), border_color=COLOR_HP_GREEN, radius=11)
 
     # ---------------- SELL PET MODAL ----------------
     def handle_sell_modal_click(self, x, y):
@@ -758,6 +1043,7 @@ class Game:
                     self.add_floating_text("TIẾN HÓA THẦN THÚ!", 680, 180, COLOR_GOLD, 30, is_crit=True)
                     self.sanctuary_msg = evo_msg
                     self.show_toast(f"Tiến hóa thành công: {beast.name}!")
+                    self.autosave()
             else:
                 self.show_toast(msg)
                 self.sound.play("click")
@@ -900,6 +1186,9 @@ class Game:
             f"Đối thủ xuất hiện: {self.battle_enemy.name} (Lv.{self.battle_enemy.level})!"
         ]
         self.battle_result = None
+        self._hp_disp = {id(beast): float(beast.hp), id(self.battle_enemy): float(self.battle_enemy.hp)}
+        self.hit_flash = 0.0
+        self.battle_intro = 0.85
         self.state = "BATTLE"
         self.sound.play_bgm("battle")
         self.sound.play("magic")
@@ -911,6 +1200,13 @@ class Game:
                 self.state = "ARENA_SELECT"
                 self.sound.play_bgm("farm")
                 self.sound.play("click")
+            return
+
+        # Speed toggle works any time, it never consumes a turn
+        if 970 <= x <= 1090 and 615 <= y <= 685:
+            self.battle_speed = 2 if self.battle_speed == 1 else 1
+            self.show_toast(f"Tốc độ trận đấu: x{self.battle_speed}")
+            self.sound.play("click")
             return
 
         if self.battle_turn != "player" or len(self.projectiles) > 0:
@@ -1031,8 +1327,11 @@ class Game:
             enemy.hp = max(0, enemy.hp - dmg)
             self.enemy_hit_anim = 0.35
             self.trigger_shake(7.0 if is_crit else 4.0)
+            self.trigger_hit_flash(elem_color, duration=0.22 if is_crit else 0.14)
+            if is_crit:
+                self.hit_stop = 0.09
             self.sound.play("hit" if skill.element == "Thường" else "magic")
-            self.spawn_particles(830, 315, elem_color, count=25, shape="spark")
+            self.spawn_particles(830, 315, elem_color, count=42 if is_crit else 25, shape="spark")
             self.shockwaves.append(ShockwaveRing(830, 305, elem_color, max_radius=88 if is_crit else 72, duration=0.35))
 
             crit_tag = " [BẠO KÍCH!]" if is_crit else ""
@@ -1179,8 +1478,9 @@ class Game:
                 beast.hp = max(0, beast.hp - dmg)
                 self.player_hit_anim = 0.35
                 self.trigger_shake(5.0)
+                self.trigger_hit_flash((255, 90, 90), duration=0.14)
                 self.sound.play("hit")
-                
+
                 elem_color = ELEMENT_COLORS.get(skill.element, (255, 255, 255))
                 self.spawn_particles(310, 315, elem_color, count=20)
                 self.shockwaves.append(ShockwaveRing(310, 305, elem_color, max_radius=72, duration=0.35))
@@ -1208,6 +1508,7 @@ class Game:
                 beast.hp = max(0, beast.hp - dmg)
                 self.player_hit_anim = 0.3
                 self.trigger_shake(4.0)
+                self.trigger_hit_flash((255, 90, 90), duration=0.12)
                 self.sound.play("hit")
                 self.spawn_particles(310, 315, (210, 210, 210), count=15)
                 self.shockwaves.append(ShockwaveRing(310, 305, (220, 220, 235), max_radius=62, duration=0.30))
@@ -1373,7 +1674,9 @@ class Game:
         for spore in self.ambient_spores:
             spore.draw(self.screen, self.anim_time)
 
-        if self.state == "FARM":
+        if self.state == "MENU":
+            self.draw_menu()
+        elif self.state == "FARM":
             self.draw_farm(ox, oy)
         elif self.state == "SANCTUARY":
             self.draw_sanctuary(ox, oy)
@@ -1383,6 +1686,8 @@ class Game:
             self.draw_battle(ox, oy)
         elif self.state == "SHOP":
             self.draw_shop(ox, oy)
+
+        UIRenderer.draw_vignette(self.screen, SCREEN_WIDTH, SCREEN_HEIGHT)
 
         for sw in self.shockwaves:
             sw.draw(self.screen)
@@ -1396,7 +1701,17 @@ class Game:
         for ft in self.floating_texts:
             ft.draw(self.screen, self.font_cache)
 
-        self.draw_top_bar()
+        if self.state != "MENU":
+            self.draw_top_bar()
+
+            # Small "saved" tick so the player knows progress is safe
+            if self.saved_timer > 0:
+                f_sv = self.font_cache.get(13, bold=True)
+                sv = f_sv.render("✓ Đã lưu", True, (140, 255, 170))
+                sv_bg = pygame.Surface((sv.get_width() + 20, 24), pygame.SRCALPHA)
+                pygame.draw.rect(sv_bg, (10, 26, 18, 200), (0, 0, sv_bg.get_width(), 24), border_radius=8)
+                self.screen.blit(sv_bg, (SCREEN_WIDTH - sv_bg.get_width() - 12, 80))
+                self.screen.blit(sv, (SCREEN_WIDTH - sv.get_width() - 22, 84))
 
         if self.show_skill_modal:
             self.draw_skill_modal()
@@ -1407,8 +1722,21 @@ class Game:
         if self.hatching_egg is not None:
             self.draw_hatching_modal()
 
+        if self.confirm_new_game:
+            self.draw_confirm_new_game()
+
+        if self.show_guide:
+            self.draw_guide_modal()
+
         if self.toast_timer > 0:
             self.draw_toast()
+
+        # Screen-transition fade when switching scenes
+        if self._fade_timer > 0:
+            _fa = int(190 * min(1.0, self._fade_timer / 0.28))
+            _fade = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            _fade.fill((4, 6, 12, _fa))
+            self.screen.blit(_fade, (0, 0))
 
         pygame.display.flip()
 
@@ -1509,6 +1837,14 @@ class Game:
             overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
             overlay.fill((12, 18, 30, 140))
             self.screen.blit(overlay, (0, 0))
+
+        # Drifting cloud shadows sweeping slowly across the farm
+        for _ci, (_spd, _cy, _cw) in enumerate([(11.0, 250, 340), (7.0, 470, 460), (15.0, 620, 280)]):
+            _cx = int((self.anim_time * _spd + _ci * 430) % (SCREEN_WIDTH + 560) - 280)
+            _cloud = pygame.Surface((_cw, 90), pygame.SRCALPHA)
+            pygame.draw.ellipse(_cloud, (0, 0, 0, 34), (0, 18, _cw, 54))
+            pygame.draw.ellipse(_cloud, (0, 0, 0, 26), (int(_cw * 0.22), 0, int(_cw * 0.55), 62))
+            self.screen.blit(_cloud, (_cx, _cy))
 
         farm_pet = self.active_beast()
         f_pass = farm_pet.get_farm_passive()
@@ -2449,17 +2785,35 @@ class Game:
         # Elemental Combat Platforms under Player & Enemy
         p_cx, p_cy = 310 + ox, 305 + oy
         e_cx, e_cy = 830 + ox, 305 + oy
+        # Battle intro: both beasts slide in from their own side (ease-out)
+        if self.battle_intro > 0:
+            _t = 1.0 - max(0.0, self.battle_intro) / 0.85
+            _ease = 1.0 - (1.0 - _t) ** 3
+            p_cx -= int((1.0 - _ease) * 260)
+            e_cx += int((1.0 - _ease) * 260)
         elem_col = ELEMENT_COLORS.get(player_beast.element, (100, 190, 255))
         e_elem_col = ELEMENT_COLORS.get(enemy.element, (255, 95, 95))
 
-        # Player glowing arena ring
+        # Player glowing arena ring (pulsing, layered glow)
         p_ring_y = int(p_cy + 105)
         pygame.draw.ellipse(self.screen, (18, 28, 46), (int(p_cx - 125), p_ring_y - 22, 250, 46))
+        for _layer in range(3):
+            _pulse = 0.5 + 0.5 * math.sin(self.anim_time * 3.0 - _layer * 0.55)
+            _grow = int(_layer * 5 + _pulse * 4)
+            _glow = pygame.Surface((250 + _grow * 2, 46 + _grow), pygame.SRCALPHA)
+            pygame.draw.ellipse(_glow, (elem_col[0], elem_col[1], elem_col[2], int(36 + 46 * _pulse)), (0, 0, 250 + _grow * 2, 46 + _grow), 3)
+            self.screen.blit(_glow, (int(p_cx - 125 - _grow), p_ring_y - 22 - _grow // 2))
         pygame.draw.ellipse(self.screen, elem_col, (int(p_cx - 125), p_ring_y - 22, 250, 46), 2)
 
-        # Enemy glowing arena ring
+        # Enemy glowing arena ring (pulsing, layered glow)
         e_ring_y = int(e_cy + 105)
         pygame.draw.ellipse(self.screen, (32, 20, 32), (int(e_cx - 125), e_ring_y - 22, 250, 46))
+        for _layer in range(3):
+            _pulse = 0.5 + 0.5 * math.sin(self.anim_time * 3.0 + 1.4 - _layer * 0.55)
+            _grow = int(_layer * 5 + _pulse * 4)
+            _glow = pygame.Surface((250 + _grow * 2, 46 + _grow), pygame.SRCALPHA)
+            pygame.draw.ellipse(_glow, (e_elem_col[0], e_elem_col[1], e_elem_col[2], int(36 + 46 * _pulse)), (0, 0, 250 + _grow * 2, 46 + _grow), 3)
+            self.screen.blit(_glow, (int(e_cx - 125 - _grow), e_ring_y - 22 - _grow // 2))
         pygame.draw.ellipse(self.screen, e_elem_col, (int(e_cx - 125), e_ring_y - 22, 250, 46), 2)
 
         # Draw 3D Beasts with 3D Action Hop/Roar animation
@@ -2503,13 +2857,13 @@ class Game:
                 self.screen.blit(b_txt, (badge_x, p_box_y - 18))
                 badge_x += 62
 
-        hp_pct = max(0.0, player_beast.hp / player_beast.max_hp)
+        hp_pct = max(0.0, self._display_hp(player_beast) / player_beast.max_hp)
         hp_color_bright = COLOR_HP_GREEN if hp_pct > 0.3 else COLOR_HP_RED
         hp_color_dark = COLOR_HP_GREEN_DARK if hp_pct > 0.3 else COLOR_HP_RED_DARK
-        UIRenderer.draw_gradient_bar(self.screen, p_box_x + 74, p_box_y + 46, 294, 18, hp_pct, hp_color_bright, hp_color_dark, f"HP: {player_beast.hp}/{player_beast.max_hp}", self.font_cache)
+        UIRenderer.draw_gradient_bar(self.screen, p_box_x + 74, p_box_y + 46, 294, 18, hp_pct, hp_color_bright, hp_color_dark, f"HP: {player_beast.hp}/{player_beast.max_hp}", self.font_cache, anim_time=self.anim_time)
 
         mp_pct = max(0.0, player_beast.mp / player_beast.max_mp)
-        UIRenderer.draw_gradient_bar(self.screen, p_box_x + 74, p_box_y + 72, 294, 16, mp_pct, COLOR_MP_BLUE, COLOR_MP_BLUE_DARK, f"MP: {player_beast.mp}/{player_beast.max_mp}", self.font_cache)
+        UIRenderer.draw_gradient_bar(self.screen, p_box_x + 74, p_box_y + 72, 294, 16, mp_pct, COLOR_MP_BLUE, COLOR_MP_BLUE_DARK, f"MP: {player_beast.mp}/{player_beast.max_mp}", self.font_cache, anim_time=self.anim_time)
 
         # ================= ENEMY HUD CARD =================
         e_box_x, e_box_y, e_box_w, e_box_h = 700 + ox, 92 + oy, 385, 108
@@ -2539,13 +2893,13 @@ class Game:
                 self.screen.blit(b_txt, (e_badge_x, e_box_y - 18))
                 e_badge_x += 75
 
-        e_hp_pct = max(0.0, enemy.hp / enemy.max_hp)
+        e_hp_pct = max(0.0, self._display_hp(enemy) / enemy.max_hp)
         e_hp_bright = COLOR_HP_GREEN if e_hp_pct > 0.3 else COLOR_HP_RED
         e_hp_dark = COLOR_HP_GREEN_DARK if e_hp_pct > 0.3 else COLOR_HP_RED_DARK
-        UIRenderer.draw_gradient_bar(self.screen, e_box_x + 74, e_box_y + 46, 294, 18, e_hp_pct, e_hp_bright, e_hp_dark, f"HP: {enemy.hp}/{enemy.max_hp}", self.font_cache)
+        UIRenderer.draw_gradient_bar(self.screen, e_box_x + 74, e_box_y + 46, 294, 18, e_hp_pct, e_hp_bright, e_hp_dark, f"HP: {enemy.hp}/{enemy.max_hp}", self.font_cache, anim_time=self.anim_time)
 
         e_mp_pct = max(0.0, enemy.mp / enemy.max_mp)
-        UIRenderer.draw_gradient_bar(self.screen, e_box_x + 74, e_box_y + 72, 294, 16, e_mp_pct, COLOR_MP_BLUE, COLOR_MP_BLUE_DARK, f"MP: {enemy.mp}/{enemy.max_mp}", self.font_cache)
+        UIRenderer.draw_gradient_bar(self.screen, e_box_x + 74, e_box_y + 72, 294, 16, e_mp_pct, COLOR_MP_BLUE, COLOR_MP_BLUE_DARK, f"MP: {enemy.mp}/{enemy.max_mp}", self.font_cache, anim_time=self.anim_time)
 
         # Battle Announcer Banner
         if self.battle_log:
@@ -2556,6 +2910,23 @@ class Game:
             lx = (SCREEN_WIDTH - lw) // 2
             UIRenderer.draw_card(self.screen, (lx, 452, lw, 40), is_active=False, radius=10)
             self.screen.blit(log_txt, ((SCREEN_WIDTH - log_txt.get_width()) // 2, 461))
+
+        # Danger pulse when the player's beast is close to falling
+        _p_pct = player_beast.hp / max(1, player_beast.max_hp)
+        if self.battle_result is None and _p_pct <= 0.3:
+            _danger = int(56 + 34 * math.sin(self.anim_time * 6.0))
+            UIRenderer.draw_vignette(self.screen, SCREEN_WIDTH, SCREEN_HEIGHT, strength=_danger, color=(190, 25, 25))
+        if self.battle_result == "lose":
+            _dark = pygame.Surface((SCREEN_WIDTH, arena_h), pygame.SRCALPHA)
+            _dark.fill((8, 4, 10, 110))
+            self.screen.blit(_dark, (0, arena_top))
+
+        # Brief elemental flash when a hit lands
+        if self.hit_flash > 0:
+            _fa = int(72 * min(1.0, self.hit_flash / 0.16))
+            _flash = pygame.Surface((SCREEN_WIDTH, arena_h), pygame.SRCALPHA)
+            _flash.fill((self.hit_flash_color[0], self.hit_flash_color[1], self.hit_flash_color[2], _fa))
+            self.screen.blit(_flash, (0, arena_top))
 
         self.draw_battle_controls()
 
@@ -2599,6 +2970,12 @@ class Game:
             )
             if can_use:
                 pygame.draw.rect(self.screen, elem_col, (bx, by, btn_w, btn_h), 2, border_radius=11)
+                # Breathing glow while it is the player's turn
+                if self.battle_turn == "player":
+                    _pl = 0.5 + 0.5 * math.sin(self.anim_time * 4.0 + i * 0.9)
+                    _glow = pygame.Surface((btn_w + 10, btn_h + 10), pygame.SRCALPHA)
+                    pygame.draw.rect(_glow, (elem_col[0], elem_col[1], elem_col[2], int(28 + 42 * _pl)), (0, 0, btn_w + 10, btn_h + 10), 3, border_radius=13)
+                    self.screen.blit(_glow, (bx - 5, by - 5))
 
             # Left elemental accent stripe
             pygame.draw.rect(self.screen, elem_col if can_use else (75, 82, 95), (bx + 6, by + 10, 4, btn_h - 20), border_radius=2)
@@ -2607,7 +2984,9 @@ class Game:
             self.screen.blit(s_name, (bx + 18, by + 9))
 
             cost_str = f"Hệ {skill.element}  •  {skill.mp_cost} MP" if skill.mp_cost > 0 else f"Hệ {skill.element}  •  0 MP"
-            s_cost = f_sub.render(cost_str, True, COLOR_TEXT_MUTED if can_use else (90, 95, 110))
+            _not_enough_mp = beast.mp < skill.mp_cost
+            _cost_col = (255, 105, 105) if _not_enough_mp else (COLOR_TEXT_MUTED if can_use else (90, 95, 110))
+            s_cost = f_sub.render(cost_str + (" (thiếu MP!)" if _not_enough_mp else ""), True, _cost_col)
             self.screen.blit(s_cost, (bx + 18, by + 33))
 
             eff_label = f"Uy lực: {skill.base_power}" if skill.base_power > 0 else f"Hiệu ứng: {skill.effect_type.upper()}"
@@ -2656,6 +3035,15 @@ class Game:
         UIRenderer.draw_button(
             self.screen, btn_run, "Rút Lui", f_skill, is_hover=is_run_h,
             bg_color=(122, 38, 42), border_color=(230, 80, 85), radius=11, icon_kind="flag"
+        )
+
+        btn_spd = (970, 615, 120, 70)
+        is_spd_h = (btn_spd[0] <= mx <= btn_spd[0] + btn_spd[2] and btn_spd[1] <= my <= btn_spd[1] + btn_spd[3])
+        UIRenderer.draw_button(
+            self.screen, btn_spd, f"Tốc Độ x{self.battle_speed}", f_skill, is_hover=is_spd_h,
+            bg_color=(86, 62, 16) if self.battle_speed == 2 else (42, 48, 62),
+            border_color=COLOR_GOLD if self.battle_speed == 2 else (110, 120, 140),
+            sub_label="Bấm để đổi x1/x2", sub_font=f_sub, sub_color=(220, 210, 180), radius=11, icon_kind="lightning"
         )
 
     def draw_battle_result_modal(self):
