@@ -90,6 +90,22 @@ STORY_SCRIPTS = {
         ("hero", "Bạn", "Thung lũng tạm yên. Nhưng hành trình của mình... có lẽ mới chỉ bắt đầu."),
         ("hero", "Bạn", "Về làng thôi. Mọi người đang chờ. Còn chuyện dưới Vực Sâu... để ngày mai tính tiếp."),
     ],
+    "seals_complete": [
+        ("hero", "Bạn", "Mảnh Ấn cuối cùng... đủ cả 8 mảnh rồi! Chúng đang tự bay về phía Vực Sâu Bóng Tối."),
+        ("hero", "Bạn", "Phong ấn dưới Đáy Vực đang mở ra. Thứ cổ xưa ấy... mình phải đối mặt với nó, một lần và mãi mãi."),
+    ],
+    "abyss_intro": [
+        ("hero", "Bạn", "Càng xuống sâu, không khí càng đặc quánh... 8 Mảnh Ấn đang phát sáng dẫn đường."),
+        ("beast:Bóng Tối:3", "Cổ Thần Hư Không", "Kẻ... đã phá... phong ấn... là ngươi sao, sinh linh bé nhỏ?"),
+        ("hero", "Bạn", "Ngươi là thứ đã rút cạn Linh Khí của thung lũng, điều khiển Hắc Vụ từ dưới này!"),
+        ("beast:Bóng Tối:3", "Cổ Thần Hư Không", "Ta chỉ... lấy lại... thứ vốn thuộc về bóng tối. Ánh sáng của ngươi... sẽ tắt tại đây."),
+        ("hero", "Bạn", "Không. Hôm nay, thung lũng sẽ được tự do thật sự!"),
+    ],
+    "abyss_outro": [
+        ("beast:Bóng Tối:3", "Cổ Thần Hư Không", "Ánh sáng... ấm quá... Ta đã quên mất... cảm giác này... từ rất lâu rồi..."),
+        ("hero", "Bạn", "Nó tan vào hư không rồi... Linh Khí đang tràn về khắp thung lũng!"),
+        ("hero", "Bạn", "Lần này thì yên bình thật sự. Về làng thôi, Trưởng Làng và mọi người đang chờ tin vui!"),
+    ],
 }
 
 # ==================== QUEST LOG & ELDER NPC ====================
@@ -121,7 +137,8 @@ def elder_dialogue(max_unlocked_stage):
         return [
             ("elder", "Trưởng Làng", "Thung lũng yên bình trở lại rồi. Dân làng ai cũng nhắc tên cháu, người hùng của ta."),
             ("elder", "Trưởng Làng", "Nhưng đêm qua, ta lại nghe tiếng gọi mơ hồ từ phía Vực Sâu... Thứ cổ xưa dưới đó vẫn chưa ngủ hẳn đâu."),
-            ("elder", "Trưởng Làng", "Trứng Thái Dương cháu mang về sẽ nở ra Ưng Sư, linh thú hệ Quang, khắc tinh của bóng tối. Nuôi nó thật mạnh nhé, hành trình của cháu chưa kết thúc đâu."),
+            ("elder", "Trưởng Làng", "Tương truyền 8 Mảnh Ấn Cổ đang rải rác khắp thung lũng, toàn ở những nơi ít ai lui tới. Gom đủ 8 mảnh, phong ấn dưới Đáy Vực Sâu sẽ mở ra."),
+            ("elder", "Trưởng Làng", "Và Trứng Thái Dương cháu mang về sẽ nở ra Ưng Sư, linh thú hệ Quang, khắc tinh của bóng tối. Nuôi nó thật mạnh nhé, hành trình của cháu chưa kết thúc đâu."),
         ]
     stage = max(1, min(8, max_unlocked_stage))
     return [

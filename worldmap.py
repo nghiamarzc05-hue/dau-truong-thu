@@ -16,6 +16,18 @@ FARM_POS = (300, 1540)
 ELDER_POS = (462, 1596)  # Village Elder NPC standing east of the farm house
 SPAWN = (300, 1745)
 
+# Post-game: 8 Ancient Seal fragments hidden off the beaten path (index = fragment id)
+FRAGMENT_POS = [
+    (170, 260),    # 0: deep NW forest
+    (760, 300),    # 1: northern woods
+    (1420, 830),   # 2: thickets west of the river, mid-map
+    (1150, 1780),  # 3: south of the pond
+    (1850, 1080),  # 4: east bank, south of the bridge
+    (2280, 700),   # 5: eastern highlands
+    (420, 950),    # 6: western forest
+    (2050, 1500),  # 7: south-east plains
+]
+
 # Stage gates in story order: (stage, x, y) — y is the arch's base line.
 GATE_POS = [
     (1, 620, 1300),

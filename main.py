@@ -7,7 +7,7 @@ import pygame
 
 from models import (
     Beast, FarmPlot, CROPS_DATA, TYPE_CHART, ELEMENT_COLORS, DUNGEON_STAGES,
-    ALL_SKILLS, ALL_SKILLS_DICT, EVOLUTION_DATA, Skill
+    ALL_SKILLS, ALL_SKILLS_DICT, EVOLUTION_DATA, Skill, ABYSS_STAGE
 )
 from graphics import (
     BeastRenderer, Particle, ShockwaveRing, FloatingText, FontCache, AmbientSpore, UIRenderer, ImageLoader, CombatProjectile, IconRenderer,
@@ -18,7 +18,7 @@ from graphics import (
 )
 from sound_gen import SoundManager
 from save_manager import save_game, load_game, get_default_data, SAVE_FILE
-from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN, dist_to_path, ELDER_POS
+from worldmap import WorldMap, WORLD_W, WORLD_H, SPAWN as WORLD_SPAWN, dist_to_path, ELDER_POS, FRAGMENT_POS
 from story import STORY_SCRIPTS, CHAPTER_OBJECTIVES, elder_dialogue
 
 SCREEN_WIDTH = 1140
@@ -91,6 +91,11 @@ class Game:
         self.wild_battle = False
         self.wild_rewards = (0, 0)
         self.enc_cooldown = 0.0
+
+        # Post-game open world (after chapter 8)
+        self.seal_fragments = set(self.data.get("seal_fragments") or [])
+        self.abyss_cleared = bool(self.data.get("abyss_cleared"))
+        self.abyss_battle = False
 
         # Ensure all beasts have stage attribute
         for b in self.beasts:
@@ -211,6 +216,8 @@ class Game:
         self.data["gold"] = self.gold
         self.data["player_gender"] = self.player_gender
         self.data["story_seen"] = sorted(self.story_seen)
+        self.data["seal_fragments"] = sorted(self.seal_fragments)
+        self.data["abyss_cleared"] = self.abyss_cleared
         self.data["beasts"] = self.beasts
         self.data["active_beast_idx"] = self.active_beast_idx
         self.data["plots"] = self.plots
@@ -230,6 +237,8 @@ class Game:
         self.data["inventory"] = self.inventory
         self.data["player_gender"] = self.player_gender
         self.data["story_seen"] = sorted(self.story_seen)
+        self.data["seal_fragments"] = sorted(self.seal_fragments)
+        self.data["abyss_cleared"] = self.abyss_cleared
         self.data["max_unlocked_stage"] = self.max_unlocked_stage
         if save_game(self.data):
             self.saved_timer = 2.5
@@ -255,6 +264,9 @@ class Game:
         self.story_seen = set()
         self.pending_outro = None
         self.wild_battle = False
+        self.seal_fragments = set()
+        self.abyss_cleared = False
+        self.abyss_battle = False
         self.wx, self.wy = float(WORLD_SPAWN[0]), float(WORLD_SPAWN[1])
         self.wtrail = []
         self.wdir = "down"
@@ -490,16 +502,7 @@ class Game:
         if self.show_skill_modal or self.sell_pet_modal_idx is not None or self.hatching_egg is not None:
             return
 
-        if self.state == "SANCTUARY":
-            if key == pygame.K_LEFT:
-                BeastRenderer._auto_rotate = False
-                BeastRenderer._global_yaw_offset = (BeastRenderer._global_yaw_offset - 0.45) % (math.pi * 2.0)
-                self.sound.play("click")
-            elif key == pygame.K_RIGHT:
-                BeastRenderer._auto_rotate = False
-                BeastRenderer._global_yaw_offset = (BeastRenderer._global_yaw_offset + 0.45) % (math.pi * 2.0)
-                self.sound.play("click")
-        elif self.state == "FARM" and key == pygame.K_SPACE:
+        if self.state == "FARM" and key == pygame.K_SPACE:
             self._quick_harvest_all()
         elif self.state == "BATTLE":
             if self.battle_result is not None or self.battle_turn != "player" or len(self.projectiles) > 0:
@@ -1088,26 +1091,8 @@ class Game:
             if px_b <= x <= px_b + 74 and prev_y <= y <= prev_y + 24:
                 self.preview_stage_override = None if st_idx == beast.stage else st_idx
                 self.sound.play("click")
-                self.show_toast(f"Đang xem mô hình 3D [{beast.name}] ở Hình Thái Bậc {st_idx}!")
+                self.show_toast(f"Đang xem [{beast.name}] ở Hình Thái Bậc {st_idx}!")
                 return
-
-        rot_y = right_panel_y + 232
-        if right_panel_x + 28 <= x <= right_panel_x + 90 and rot_y <= y <= rot_y + 26:
-            BeastRenderer._auto_rotate = False
-            BeastRenderer._global_yaw_offset = (BeastRenderer._global_yaw_offset - 0.45) % (math.pi * 2.0)
-            self.sound.play("click")
-            return
-        if right_panel_x + 96 <= x <= right_panel_x + 194 and rot_y <= y <= rot_y + 26:
-            BeastRenderer._auto_rotate = not BeastRenderer._auto_rotate
-            self.sound.play("click")
-            state_txt = "BẬT" if BeastRenderer._auto_rotate else "TẮT"
-            self.show_toast(f"Đã {state_txt} chế độ Tự Xoay Mô Hình 3D 360°!")
-            return
-        if right_panel_x + 200 <= x <= right_panel_x + 262 and rot_y <= y <= rot_y + 26:
-            BeastRenderer._auto_rotate = False
-            BeastRenderer._global_yaw_offset = (BeastRenderer._global_yaw_offset + 0.45) % (math.pi * 2.0)
-            self.sound.play("click")
-            return
 
         if math.hypot(x - model_cx, y - model_cy) < 90:
             self.pet_hop_timer = 0.35
@@ -1261,6 +1246,7 @@ class Game:
 
     def start_battle(self, stage_info):
         self.current_stage = stage_info["stage"]
+        self.abyss_battle = stage_info.get("stage") == 9
         self.battle_enemy = stage_info["enemy"]()
         
         beast = self.active_beast()
@@ -1291,6 +1277,7 @@ class Game:
         if self.battle_result is not None:
             if 470 <= x <= 670 and 480 <= y <= 535:
                 self.wild_battle = False
+                self.abyss_battle = False
                 self.state = self.battle_return
                 self.sound.play_bgm("farm")
                 self.sound.play("click")
@@ -1668,6 +1655,27 @@ class Game:
             self.save()
             return
 
+        if self.abyss_battle:
+            first_clear = not self.abyss_cleared
+            if first_clear and "abyss_outro" in STORY_SCRIPTS and "abyss_outro" not in self.story_seen:
+                self.pending_outro = "abyss_outro"
+            self.abyss_cleared = True
+            reward_gold = ABYSS_STAGE["reward_gold"]
+            reward_exp = ABYSS_STAGE["reward_exp"]
+            self.gold += reward_gold
+            leveled = self.active_beast().add_exp(reward_exp)
+            self.battle_log.append("VICTORY! Cổ Thần Hư Không đã tan vào hư vô!")
+            self.battle_log.append(f"Nhận thưởng: +{reward_gold} Vàng, +{reward_exp} EXP cho {self.active_beast().name}!")
+            if first_clear:
+                reward_item = ABYSS_STAGE.get("reward_item")
+                if reward_item and self.inventory.get(reward_item, 0) < 99:
+                    self.inventory[reward_item] = self.inventory.get(reward_item, 0) + 1
+                    self.battle_log.append("Nhận thêm phần thưởng phá đảo: Trứng Thần Thú Vàng!")
+            if leveled:
+                self.battle_log.append(f"CHÚC MỪNG! {self.active_beast().name} đã lên CẤP {self.active_beast().level}!")
+            self.save()
+            return
+
         if self.current_stage == self.max_unlocked_stage:
             _outro = f"outro{self.current_stage}"
             if _outro in STORY_SCRIPTS and _outro not in self.story_seen:
@@ -1909,18 +1917,110 @@ class Game:
         return self.world
 
     def hero_sprite(self, gender, direction, height=88):
+        """Procedural flat-2D hero in the same hand-drawn shape style as the
+        Village Elder and the map (Nghia asked for this over the CGI sprite).
+        Drawn in a 48x76 box, feet at the bottom. Cached per (gender, dir, h)."""
         key = (gender, direction, height)
         if key in self._hero_cache:
             return self._hero_cache[key]
-        path = os.path.join(os.path.dirname(__file__), "assets", "images", f"hero_{gender}_{direction}.png")
-        try:
-            img = pygame.image.load(path).convert_alpha()
-            w = max(1, int(img.get_width() * height / img.get_height()))
-            img = pygame.transform.smoothscale(img, (w, height))
-        except Exception:
-            img = pygame.Surface((54, height), pygame.SRCALPHA)
-            pygame.draw.ellipse(img, (240, 190, 120), (7, 0, 40, 40))
-            pygame.draw.rect(img, (70, 130, 200), (12, 38, 30, height - 38), border_radius=8)
+        u = height / 76.0
+        W = max(2, int(48 * u))
+        img = pygame.Surface((W, height), pygame.SRCALPHA)
+        boy = gender == "boy"
+        skin = (238, 198, 160)
+        hair = (94, 60, 36) if boy else (172, 92, 42)
+        cloth = (76, 124, 58) if boy else (204, 96, 106)
+        cloth_dark = (58, 98, 44) if boy else (172, 74, 88)
+
+        def R(x, y, w, h, col, rad=0):
+            pygame.draw.rect(img, col, (x * u, y * u, w * u, h * u), border_radius=int(rad * u))
+
+        def C(x, y, r, col):
+            pygame.draw.circle(img, col, (int(x * u), int(y * u)), max(1, int(r * u)))
+
+        def P(pts, col):
+            pygame.draw.polygon(img, col, [(x * u, y * u) for x, y in pts])
+
+        prof = direction in ("left", "right")
+        back = direction == "up"
+        flip = direction == "left"
+        cx = 27 if prof else 24  # head centre shifts toward facing side in profile
+
+        # Legs & footwear
+        if prof:
+            R(19, 57, 6, 12, (84, 74, 110) if boy else skin)
+            R(27, 57, 6, 12, (84, 74, 110) if boy else skin)
+            R(18, 68, 8, 6, (96, 64, 36) if boy else (120, 60, 70))
+            R(27, 68, 8, 6, (96, 64, 36) if boy else (120, 60, 70))
+        else:
+            if boy:
+                R(17, 57, 6, 12, (84, 74, 110))
+                R(25, 57, 6, 12, (84, 74, 110))
+                R(16, 68, 8, 6, (96, 64, 36))
+                R(25, 68, 8, 6, (96, 64, 36))
+            else:
+                R(18, 59, 5, 11, skin)
+                R(25, 59, 5, 11, skin)
+                R(17, 69, 7, 5, (120, 60, 70))
+                R(25, 69, 7, 5, (120, 60, 70))
+
+        # Body
+        if prof:
+            P([(19, 34), (33, 34), (35, 60), (18, 60)], cloth)
+            R(29, 36, 5, 16, cloth_dark)          # front arm
+            C(31, 54, 3, skin)
+            R(17, 36, 4, 14, cloth_dark)          # back arm
+        else:
+            if boy:
+                P([(15, 34), (33, 34), (35, 59), (13, 59)], cloth)
+                R(13, 49, 22, 4, (122, 82, 46))   # belt
+            else:
+                P([(16, 34), (32, 34), (38, 61), (10, 61)], cloth)  # dress flare
+                P([(20, 34), (28, 34), (24, 40)], (246, 240, 226))  # collar
+            R(10, 36, 5, 15, cloth_dark)          # arms
+            R(33, 36, 5, 15, cloth_dark)
+            C(12, 53, 3, skin)
+            C(36, 53, 3, skin)
+            if back and boy:
+                R(17, 38, 14, 17, (140, 100, 58))  # backpack
+                R(17, 44, 14, 2, (110, 76, 42))
+
+        # Head
+        if back:
+            C(cx, 21, 12, hair)                    # back of head: all hair
+            if boy:
+                P([(12, 24), (36, 24), (34, 34), (14, 34)], hair)
+            else:
+                R(11, 16, 26, 32, hair, 6)         # long hair down the back
+                C(24, 16, 12, hair)
+        elif prof:
+            C(cx, 21, 12, skin)
+            C(cx - 3, 16, 11, hair)                # hair swept over top/back
+            P([(cx - 13, 20), (cx - 2, 8), (cx + 8, 12), (cx - 6, 22)], hair)
+            if not boy:
+                R(cx - 14, 16, 7, 26, hair, 3)     # long hair behind
+                C(cx + 6, 12, 3.4, (255, 120, 150))
+            C(cx + 6, 22, 1.6, (30, 26, 34))       # one eye
+        else:
+            C(cx, 21, 12, skin)
+            if boy:
+                C(cx, 14, 11, hair)                # messy top hair
+                C(cx - 8, 10, 5, hair)
+                C(cx + 2, 8, 5.5, hair)
+                C(cx + 9, 11, 4.5, hair)
+                P([(cx - 11, 18), (cx + 11, 18), (cx + 6, 24), (cx, 20), (cx - 6, 24)], hair)
+            else:
+                R(9, 14, 6, 32, hair, 3)           # long side hair
+                R(33, 14, 6, 32, hair, 3)
+                C(cx, 13, 11.5, hair)
+                P([(cx - 11, 17), (cx + 11, 17), (cx + 7, 22), (cx - 7, 22)], hair)
+                C(cx + 10, 13, 3.2, (255, 120, 150))  # ribbon
+            C(cx - 4.5, 22, 1.6, (30, 26, 34))     # eyes
+            C(cx + 4.5, 22, 1.6, (30, 26, 34))
+            P([(cx - 2, 27), (cx + 2, 27), (cx, 29)], (196, 110, 96))  # mouth
+
+        if flip:
+            img = pygame.transform.flip(img, True, False)
         self._hero_cache[key] = img
         return img
 
@@ -1964,6 +2064,20 @@ class Game:
                     self.world_near = ("STAGE", g["stage"])
                     break
 
+        # Post-game: collect Ancient Seal fragments by walking over them
+        if self.max_unlocked_stage > 8:
+            for fid, (fx, fy) in enumerate(FRAGMENT_POS):
+                if fid not in self.seal_fragments and math.hypot(self.wx - fx, self.wy - fy) < 44:
+                    self.seal_fragments.add(fid)
+                    self.autosave()
+                    self.sound.play("win")
+                    n = len(self.seal_fragments)
+                    if n >= 8 and "seals_complete" in STORY_SCRIPTS and "seals_complete" not in self.story_seen:
+                        self.start_dialogue("seals_complete", ("WORLD", None))
+                    else:
+                        self.show_toast(f"Nhặt được Mảnh Ấn Cổ! ({n}/8)")
+                    break
+
         # Wild encounters: straying off the path into tall grass is risky
         if self.enc_cooldown > 0:
             self.enc_cooldown = max(0.0, self.enc_cooldown - dt)
@@ -1977,6 +2091,16 @@ class Game:
         kind, payload = self.world_near
         if kind == "ELDER":
             self.talk_to_elder()
+            return
+        if kind == "STAGE" and payload == 8 and self.max_unlocked_stage > 8:
+            # Post-game: the stage-8 gate now leads down to the Abyss
+            if len(self.seal_fragments) < 8:
+                self.show_toast(f"Phong ấn Đáy Vực còn khóa! Cần đủ 8 Mảnh Ấn Cổ (đang có {len(self.seal_fragments)}/8).")
+                self.sound.play("click")
+            elif "abyss_intro" in STORY_SCRIPTS and "abyss_intro" not in self.story_seen:
+                self.start_dialogue("abyss_intro", ("ABYSS", None))
+            else:
+                self.start_abyss_battle()
             return
         if kind == "FARM":
             self.state = "FARM"
@@ -2041,23 +2165,31 @@ class Game:
             plate(sx, sy - 138, f"{g['stage']}. {stage_info['name']}", (90, 95, 115) if locked else ecol,
                   (150, 155, 170) if locked else (255, 255, 255))
 
-        # Pet follower + player (drawn back-to-front by y)
-        pet_x, pet_y = self._pet_follower_pos()
-        beast = self.active_beast()
-        frames = BeastRenderer._load_turntable_frames(beast.element, beast.stage)
-        pet_img = None
-        if frames:
-            fr = frames[0]
-            pet_img = pygame.transform.smoothscale(fr, (60, 60))
-        bob_p = int(math.sin(t * 6.0) * 2.5)
+        # Ancient Seal fragments (post-game): glowing shards to collect
+        if self.max_unlocked_stage > 8:
+            for fid, (fxw, fyw) in enumerate(FRAGMENT_POS):
+                if fid in self.seal_fragments:
+                    continue
+                sx, sy = fxw - cam_x, fyw - cam_y
+                if not (-60 < sx < SCREEN_WIDTH + 60 and -60 < sy < SCREEN_HEIGHT + 60):
+                    continue
+                bob_f = int(math.sin(t * 2.2 + fid * 1.3) * 5)
+                pulse = 15 + int(5 * math.sin(t * 3.0 + fid))
+                glow = pygame.Surface((70, 70), pygame.SRCALPHA)
+                pygame.draw.circle(glow, (255, 190, 60, 70), (35, 35), pulse + 12)
+                pygame.draw.circle(glow, (255, 190, 60, 110), (35, 35), pulse)
+                self.screen.blit(glow, (sx - 35, sy - 61 + bob_f))
+                ang = t * 1.6 + fid
+                pts = [(sx + 13 * math.cos(ang + k * math.pi / 2), sy - 26 + bob_f + 13 * math.sin(ang + k * math.pi / 2)) for k in range(4)]
+                pygame.draw.polygon(self.screen, (255, 214, 90), pts)
+                pts2 = [(sx + 6 * math.cos(ang + k * math.pi / 2), sy - 26 + bob_f + 6 * math.sin(ang + k * math.pi / 2)) for k in range(4)]
+                pygame.draw.polygon(self.screen, (255, 246, 200), pts2)
+                pygame.draw.ellipse(self.screen, (0, 0, 0), (sx - 12, sy - 4, 24, 7))
+
+        # Player + elder (drawn back-to-front by y). No pet follower on the
+        # world map: its CGI sprite clashed with the map style (Nghia, 2026-11-28).
         bob_h = int(abs(math.sin(self.wbob)) * 5) if self.wmoving else int(math.sin(t * 2.2) * 1.5)
         hero = self.hero_sprite("boy" if self.player_gender == "nam" else "girl", self.wdir, 88)
-
-        def draw_pet():
-            sx, sy = int(pet_x - cam_x), int(pet_y - cam_y)
-            pygame.draw.ellipse(self.screen, (0, 0, 0, 70), (sx - 20, sy - 4, 40, 10))
-            if pet_img:
-                self.screen.blit(pet_img, (sx - 30, sy - 58 + bob_p))
 
         def draw_hero():
             sx, sy = int(self.wx - cam_x), int(self.wy - cam_y)
@@ -2090,7 +2222,7 @@ class Game:
             pygame.draw.circle(self.screen, (30, 26, 34), (sx + 3, top + 13), 1)
             plate(sx, top - 16, "Trưởng Làng", (212, 175, 55))
             # Quest marker
-            if self.max_unlocked_stage <= 8:
+            if self.max_unlocked_stage <= 8 or not self.abyss_cleared:
                 my = top - 44 + int(math.sin(t * 3.0) * 3)
                 pygame.draw.circle(self.screen, (255, 196, 40), (sx, my), 9)
                 f_mark = self.font_cache.get(14, bold=True)
@@ -2098,7 +2230,7 @@ class Game:
                 self.screen.blit(mark, (sx - mark.get_width() // 2, my - mark.get_height() // 2))
 
         draw_order = sorted(
-            [(pet_y, draw_pet), (self.wy, draw_hero), (ELDER_POS[1], draw_elder)],
+            [(self.wy, draw_hero), (ELDER_POS[1], draw_elder)],
             key=lambda item: item[0],
         )
         for _, draw_fn in draw_order:
@@ -2119,8 +2251,12 @@ class Game:
         if self.max_unlocked_stage <= 8:
             cur_stage = DUNGEON_STAGES[self.max_unlocked_stage - 1]
             obj_text = f"Chương {self.max_unlocked_stage}: {cur_stage['name']}  •  Q: Sổ nhiệm vụ"
+        elif len(self.seal_fragments) < 8:
+            obj_text = f"Hậu truyện: Săn Mảnh Ấn Cổ ({len(self.seal_fragments)}/8)  •  Q: Sổ nhiệm vụ"
+        elif not self.abyss_cleared:
+            obj_text = "Hậu truyện: Cổ Thần Hư Không đang chờ ở Cổng 8 — Vực Sâu Bóng Tối!  •  Q: Sổ nhiệm vụ"
         else:
-            obj_text = "Thung lũng đã yên bình... nhưng Vực Sâu vẫn còn bí mật  •  Q: Sổ nhiệm vụ"
+            obj_text = "Thung lũng yên bình thật sự — tự do khám phá!  •  Q: Sổ nhiệm vụ"
         obj = f_obj.render(obj_text, True, (255, 226, 150))
         ob = pygame.Surface((obj.get_width() + 20, 26), pygame.SRCALPHA)
         pygame.draw.rect(ob, (10, 14, 24, 185), (0, 0, ob.get_width(), 26), border_radius=8)
@@ -2137,6 +2273,12 @@ class Game:
         for g in world.gates:
             col = (150, 155, 170) if g["stage"] > self.max_unlocked_stage else (255, 215, 90)
             pygame.draw.circle(self.screen, col, (mm.x + int(g["x"] * sc_x), mm.y + int(g["y"] * sc_y)), 3)
+        if self.max_unlocked_stage > 8:
+            for fid, (fxw, fyw) in enumerate(FRAGMENT_POS):
+                if fid in self.seal_fragments:
+                    continue
+                pygame.draw.circle(self.screen, (255, 205, 70), (mm.x + int(fxw * sc_x), mm.y + int(fyw * sc_y)), 3)
+                pygame.draw.circle(self.screen, (255, 246, 200), (mm.x + int(fxw * sc_x), mm.y + int(fyw * sc_y)), 1)
         if int(t * 2.4) % 2 == 0:
             pygame.draw.circle(self.screen, (255, 255, 255), (mm.x + int(self.wx * sc_x), mm.y + int(self.wy * sc_y)), 4)
         pygame.draw.circle(self.screen, (255, 90, 90), (mm.x + int(self.wx * sc_x), mm.y + int(self.wy * sc_y)), 2)
@@ -2155,6 +2297,13 @@ class Game:
                 msg = "E — Nói chuyện với Trưởng Làng"
             elif kind == "FARM":
                 msg = "E — Vào Nông Trại"
+            elif payload == 8 and self.max_unlocked_stage > 8:
+                if len(self.seal_fragments) < 8:
+                    msg = f"Đáy Vực Sâu — cần đủ 8 Mảnh Ấn Cổ (đang có {len(self.seal_fragments)}/8)"
+                elif self.abyss_cleared:
+                    msg = "E — Đánh lại Cổ Thần Hư Không"
+                else:
+                    msg = "E — Xuống Đáy Vực: Cổ Thần Hư Không!"
             else:
                 si = DUNGEON_STAGES[payload - 1]
                 msg = (f"E — Thách đấu: {si['name']}" if payload <= self.max_unlocked_stage
@@ -2182,34 +2331,58 @@ class Game:
         f_name = self.font_cache.get(16, bold=True)
         f_obj = self.font_cache.get(13)
         f_chip = self.font_cache.get(12, bold=True)
-        y = panel.y + 62
+        post = self.max_unlocked_stage > 8
+        step = 49 if post else 60
+        row_h = 44 if post else 54
+        obj_dy = 25 if post else 31
+
+        rows = []
         for stage in range(1, 9):
             si = DUNGEON_STAGES[stage - 1]
             if stage < self.max_unlocked_stage:
-                status, chip_col, row_alpha = "ĐÃ XONG", (86, 204, 120), 235
+                status, chip_col, row_alpha, active = "ĐÃ XONG", (86, 204, 120), 235, False
             elif stage == self.max_unlocked_stage:
-                status, chip_col, row_alpha = "ĐANG MỞ", (255, 196, 40), 255
+                status, chip_col, row_alpha, active = "ĐANG MỞ", (255, 196, 40), 255, True
             else:
-                status, chip_col, row_alpha = "PHONG ẤN", (130, 138, 155), 200
-            row = pygame.Rect(panel.x + 22, y, panel.w - 44, 54)
+                status, chip_col, row_alpha, active = "PHONG ẤN", (130, 138, 155), 200, False
+            rows.append((f"Chương {stage} — {si['name']}", CHAPTER_OBJECTIVES[stage], status, chip_col, row_alpha, active, stage <= self.max_unlocked_stage))
+        if post:
+            n_frag = len(self.seal_fragments)
+            rows.append(("Hậu truyện — Săn Mảnh Ấn Cổ",
+                         "Tìm 8 Mảnh Ấn Cổ rải khắp thung lũng — xem các chấm vàng trên bản đồ nhỏ.",
+                         "ĐÃ XONG" if n_frag >= 8 else f"{n_frag}/8",
+                         (86, 204, 120) if n_frag >= 8 else (255, 196, 40), 255, n_frag < 8, True))
+            if self.abyss_cleared:
+                a_status, a_col, a_active = "ĐÃ XONG", (86, 204, 120), False
+            elif n_frag >= 8:
+                a_status, a_col, a_active = "ĐANG MỞ", (255, 196, 40), True
+            else:
+                a_status, a_col, a_active = "PHONG ẤN", (130, 138, 155), False
+            rows.append(("Hậu truyện — Cổ Thần Hư Không",
+                         "Mang đủ 8 Mảnh Ấn Cổ tới Cổng 8 để mở Đáy Vực Sâu và đối mặt trùm cuối thật sự.",
+                         a_status, a_col, 255, a_active, True))
+
+        y = panel.y + 62
+        for name_t, obj_t, status, chip_col, row_alpha, active, unlocked in rows:
+            row = pygame.Rect(panel.x + 22, y, panel.w - 44, row_h)
             rb = pygame.Surface((row.w, row.h), pygame.SRCALPHA)
             pygame.draw.rect(rb, (18, 24, 40, row_alpha), (0, 0, row.w, row.h), border_radius=10)
             self.screen.blit(rb, row.topleft)
-            if stage == self.max_unlocked_stage:
+            if active:
                 pygame.draw.rect(self.screen, (255, 196, 40), row, 2, border_radius=10)
-            nm = f_name.render(f"Chương {stage} — {si['name']}", True, COLOR_TEXT_WHITE if stage <= self.max_unlocked_stage else (150, 156, 170))
-            self.screen.blit(nm, (row.x + 14, row.y + 6))
-            obj = f_obj.render(CHAPTER_OBJECTIVES[stage], True, (205, 214, 230) if stage <= self.max_unlocked_stage else (140, 147, 162))
-            self.screen.blit(obj, (row.x + 14, row.y + 31))
+            nm = f_name.render(name_t, True, COLOR_TEXT_WHITE if unlocked else (150, 156, 170))
+            self.screen.blit(nm, (row.x + 14, row.y + 5))
+            obj = f_obj.render(obj_t, True, (205, 214, 230) if unlocked else (140, 147, 162))
+            self.screen.blit(obj, (row.x + 14, row.y + obj_dy))
             chip = f_chip.render(status, True, (12, 16, 24))
-            chip_r = pygame.Rect(row.right - chip.get_width() - 26, row.y + 16, chip.get_width() + 16, 22)
+            chip_r = pygame.Rect(row.right - chip.get_width() - 26, row.y + (row_h - 22) // 2, chip.get_width() + 16, 22)
             pygame.draw.rect(self.screen, chip_col, chip_r, border_radius=11)
             self.screen.blit(chip, (chip_r.x + 8, chip_r.y + 4))
-            y += 60
+            y += step
 
         f_foot = self.font_cache.get(13)
-        if self.max_unlocked_stage > 8:
-            foot = "Tất cả chương đã hoàn thành. Nhưng tiếng gọi từ Vực Sâu vẫn còn đó... (Q / Esc / Click: đóng)"
+        if post:
+            foot = "Hậu truyện: gom đủ 8 Mảnh Ấn Cổ để mở Đáy Vực Sâu ở Cổng 8.  •  Q / Esc / Click: đóng"
         else:
             foot = "Hoàn thành chương đang mở để mở đường tới chương tiếp theo.  •  Q / Esc / Click: đóng"
         fs = f_foot.render(foot, True, COLOR_TEXT_MUTED)
@@ -2278,6 +2451,11 @@ class Game:
     def talk_to_elder(self):
         self.start_dialogue_lines(elder_dialogue(self.max_unlocked_stage), ("WORLD", None))
 
+    def start_abyss_battle(self):
+        self.abyss_battle = True
+        self.battle_return = "WORLD"
+        self.start_battle(ABYSS_STAGE)
+
     def advance_dialogue(self):
         if not self.dlg_lines:
             return
@@ -2302,6 +2480,8 @@ class Game:
         if kind == "BATTLE":
             self.battle_return = "WORLD"
             self.start_battle(payload)
+        elif kind == "ABYSS":
+            self.start_abyss_battle()
         else:
             self.state = "WORLD"
         self.enc_cooldown = max(self.enc_cooldown, 6.0)
@@ -2312,9 +2492,14 @@ class Game:
         if speaker.startswith("beast:"):
             try:
                 _, elem, stg = speaker.split(":")
-                frames = BeastRenderer._load_turntable_frames(elem, int(stg))
-                if frames:
-                    return pygame.transform.smoothscale(frames[0], (104, 104))
+                src = BeastRenderer._load_sprite2d(elem, int(stg))
+                if src is not None:
+                    canvas = pygame.Surface((104, 104), pygame.SRCALPHA)
+                    sw, sh = src.get_size()
+                    k = min(104 / sw, 104 / sh)
+                    scaled = pygame.transform.smoothscale(src, (max(1, int(sw * k)), max(1, int(sh * k))))
+                    canvas.blit(scaled, ((104 - scaled.get_width()) // 2, 104 - scaled.get_height()))
+                    return canvas
             except Exception:
                 pass
         return None
@@ -2370,9 +2555,27 @@ class Game:
         pool = DUNGEON_STAGES[: max(1, min(self.max_unlocked_stage, len(DUNGEON_STAGES)))]
         template = random.choice(pool)
         enemy = template["enemy"]()
-        enemy.name = enemy.name + " Hoang Dã"
+        gold = random.randint(15, 40)
+        exp = random.randint(25, 55)
+        post = self.max_unlocked_stage > 8
+        golden = False
+        if post:
+            # Post-game open world: wild beasts scale with your strongest pet
+            strongest = max((b.level for b in self.beasts), default=1)
+            over = max(0, strongest - enemy.level)
+            if over > 0:
+                f = min(2.2, 1 + 0.13 * over)
+                enemy.max_hp = int(enemy.max_hp * f)
+                enemy.hp = enemy.max_hp
+                enemy.atk = int(enemy.atk * f)
+                enemy.defense = int(enemy.defense * (1 + (f - 1) * 0.7))
+            mult = min(3.0, 1 + 0.18 * strongest)
+            gold = int(gold * mult)
+            exp = int(exp * mult)
+            golden = random.random() < 0.08
+        enemy.name = ("Hoàng Kim " if golden else "") + enemy.name + " Hoang Dã"
         self.wild_battle = True
-        self.wild_rewards = (random.randint(15, 40), random.randint(25, 55))
+        self.wild_rewards = (gold * 5, exp * 3) if golden else (gold, exp)
         self.battle_return = "WORLD"
         fake_stage = {
             "stage": max(1, min(self.max_unlocked_stage, len(DUNGEON_STAGES))),
@@ -2381,7 +2584,10 @@ class Game:
             "reward_gold": 0, "reward_exp": 0, "reward_item": None,
         }
         self.start_battle(fake_stage)
-        self.battle_log.insert(0, "Một linh thú hoang dã nhiễm Hắc Vụ nhảy ra tấn công!")
+        if golden:
+            self.battle_log.insert(0, "Một linh thú HOÀNG KIM cực hiếm xuất hiện! Thắng nó sẽ được thưởng hậu hĩnh!")
+        else:
+            self.battle_log.insert(0, "Một linh thú hoang dã nhiễm Hắc Vụ nhảy ra tấn công!")
 
     def draw_top_bar(self):
         # Royal Dark Glass Header with Golden Trim
@@ -2869,28 +3075,7 @@ class Game:
                 border_color=COLOR_GOLD if is_sel else (82, 112, 165), radius=6
             )
 
-        # 3D Turntable Controls (Xoay Mô Hình 3D 360°)
-        rot_y = right_panel_y + 232
-        btn_l = (right_panel_x + 28, rot_y, 62, 26)
-        btn_m = (right_panel_x + 96, rot_y, 98, 26)
-        btn_r = (right_panel_x + 200, rot_y, 62, 26)
-        UIRenderer.draw_button(
-            self.screen, btn_l, "◄ Xoay", f_rot,
-            is_hover=(btn_l[0] <= mx <= btn_l[0] + btn_l[2] and btn_l[1] <= my <= btn_l[1] + btn_l[3]),
-            bg_color=(36, 52, 84), border_color=(95, 145, 220), radius=7
-        )
-        UIRenderer.draw_button(
-            self.screen, btn_m, "Tự Xoay 3D" if BeastRenderer._auto_rotate else "Góc Tĩnh 3D", f_rot,
-            is_hover=(btn_m[0] <= mx <= btn_m[0] + btn_m[2] and btn_m[1] <= my <= btn_m[1] + btn_m[3]),
-            bg_color=(165, 108, 22) if BeastRenderer._auto_rotate else (45, 58, 82),
-            border_color=COLOR_GOLD if BeastRenderer._auto_rotate else (100, 125, 165),
-            radius=7, icon_kind="spin" if BeastRenderer._auto_rotate else "pause"
-        )
-        UIRenderer.draw_button(
-            self.screen, btn_r, "Xoay ►", f_rot,
-            is_hover=(btn_r[0] <= mx <= btn_r[0] + btn_r[2] and btn_r[1] <= my <= btn_r[1] + btn_r[3]),
-            bg_color=(36, 52, 84), border_color=(95, 145, 220), radius=7
-        )
+        # (Beasts use flat 2D illustrated sprites now — no rotate controls.)
 
         # Right side of Model: Beast Header & Stats
         info_x = right_panel_x + 285

@@ -634,3 +634,14 @@ DUNGEON_STAGES = [
         "reward_item": "scroll_dark_dragon"
     }
 ]
+
+# Post-game hidden boss, unlocked at stage-8 gate with all 8 seal fragments
+ABYSS_STAGE = {
+    "stage": 9,
+    "name": "Đáy Vực Sâu — Ấn Cổ Phong Ấn",
+    "desc": "Cổ Thần Hư Không, thực thể cổ xưa bị phong ấn dưới Vực Sâu từ trước khi thung lũng có tên.",
+    "enemy": lambda: Beast("Cổ Thần Hư Không", "Cổ Thần", "Bóng Tối", level=15, base_hp=220, base_mp=160, base_atk=2, base_def=25, base_spd=30, stage=3),
+    "reward_gold": 2000,
+    "reward_exp": 1500,
+    "reward_item": "egg_golden"
+}

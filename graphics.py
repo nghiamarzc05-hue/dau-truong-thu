@@ -31,6 +31,7 @@ COLOR_EXP_PURPLE = (175, 105, 245)
 
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets", "images")
 TURNTABLES_DIR = os.path.join(os.path.dirname(__file__), "assets", "turntables")
+SPRITES2D_DIR = os.path.join(os.path.dirname(__file__), "assets", "sprites2d")
 
 
 class ImageLoader:
@@ -880,6 +881,17 @@ class BeastRenderer:
     _pose_cache = {}
     _tex_cache = {}
     _turntable_cache = {}
+    _sprite2d_cache = {}
+    _sprite2d_scaled_cache = {}
+    # Natural facing of each 2D sprite: +1 faces right, -1 faces left, 0 front.
+    # In battle the player must face right and the enemy left, so profile
+    # sprites are flipped per side; front-facing sprites are never flipped.
+    _SPRITE2D_FACING = {
+        ("Thủy", 1): 1, ("Thủy", 2): 1, ("Thủy", 3): -1,
+        ("Mộc", 2): 1, ("Mộc", 3): -1,
+        ("Lôi", 2): 1,
+        ("Quang", 1): 1, ("Quang", 2): 1, ("Quang", 3): -1,
+    }
     _turntable_scaled_cache = {}
     _ELEMENT_FILE_KEYS = {
         "Hỏa": "fire",
@@ -1545,6 +1557,129 @@ class BeastRenderer:
         return True
 
     @classmethod
+    def _load_sprite2d(cls, element, stage):
+        """Load the flat 2D illustrated sprite for (element, stage) if available."""
+        key = (element, int(stage))
+        if key in cls._sprite2d_cache:
+            return cls._sprite2d_cache[key]
+        elem_slug = cls._ELEMENT_FILE_KEYS.get(element)
+        surf = None
+        if elem_slug:
+            fpath = os.path.join(SPRITES2D_DIR, f"{elem_slug}_{int(stage)}.png")
+            if os.path.isfile(fpath):
+                try:
+                    surf = pygame.image.load(fpath)
+                    if pygame.display.get_surface() is not None:
+                        surf = surf.convert_alpha()
+                except Exception:
+                    surf = None
+        cls._sprite2d_cache[key] = surf
+        return surf
+
+    @classmethod
+    def _get_scaled_sprite2d(cls, element, stage, target_w, target_h, is_hit=False, flip=False):
+        cache_key = (element, int(stage), target_w, target_h, bool(is_hit), bool(flip))
+        cached = cls._sprite2d_scaled_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        src = cls._load_sprite2d(element, stage)
+        if src is None:
+            return None
+        sprite = pygame.transform.smoothscale(src, (target_w, target_h))
+        if flip:
+            sprite = pygame.transform.flip(sprite, True, False)
+        if is_hit:
+            sprite = sprite.copy()
+            sprite.fill((255, 255, 255, 255), special_flags=pygame.BLEND_RGB_ADD)
+        if len(cls._sprite2d_scaled_cache) > 400:
+            cls._sprite2d_scaled_cache.clear()
+        cls._sprite2d_scaled_cache[cache_key] = sprite
+        return sprite
+
+    @classmethod
+    def _draw_sprite2d_beast(
+        cls, surface, beast, element, stage, pal, cx, cy, scale, stage_scale,
+        anim_time, yaw, is_hit, hop_offset, is_player, draw_shadow
+    ):
+        """Render the flat 2D illustrated sprite with breathing, shadow & aura.
+
+        Same geometry contract as the turntable renderer: feet anchored at
+        cy + 63*stage_scale, sprite height ~154*stage_scale, enemy flipped.
+        """
+        src = cls._load_sprite2d(element, stage)
+        if src is None:
+            return False
+
+        breath_raw = math.sin(anim_time * 3.0 + (0.0 if is_player else 1.4))
+        hop = max(0.0, float(hop_offset))
+        shake_x = random.randint(-6, 6) if is_hit else 0
+        shake_y = random.randint(-4, 4) if is_hit else 0
+
+        foot_anchor = 63 if draw_shadow else 80
+        foot_x = int(round(cx + shake_x))
+        foot_y = int(round(cy + foot_anchor * stage_scale - hop + shake_y))
+
+        if draw_shadow:
+            shadow_scale_h = max(0.70, 1.0 - hop * 0.004)
+            shadow_w = int(134 * stage_scale * shadow_scale_h)
+            shadow_h = int(38 * stage_scale * shadow_scale_h)
+            shadow_y = int(cy + 60 * stage_scale)
+            shadow_alpha = max(35, min(145, int(125 - hop * 1.6)))
+            sh_surf = pygame.Surface((max(4, shadow_w), max(4, shadow_h)), pygame.SRCALPHA)
+            pygame.draw.ellipse(sh_surf, (0, 0, 0, int(shadow_alpha * 0.45)), (0, 0, shadow_w, shadow_h))
+            cw, ch = int(shadow_w * 0.68), int(shadow_h * 0.62)
+            pygame.draw.ellipse(sh_surf, (0, 0, 0, shadow_alpha), ((shadow_w - cw) // 2, (shadow_h - ch) // 2, cw, ch))
+            if stage >= 2:
+                glow_c = pal["glow"]
+                pygame.draw.ellipse(sh_surf, (glow_c[0], glow_c[1], glow_c[2], 125), (2, 2, shadow_w - 4, shadow_h - 4), 2)
+                if stage == 3:
+                    pygame.draw.ellipse(sh_surf, (255, 255, 255, 110), (10, 5, max(2, shadow_w - 20), max(2, shadow_h - 10)), 1)
+            surface.blit(sh_surf, (foot_x - shadow_w // 2, shadow_y - shadow_h // 2))
+
+        roar_active = (hop > 3.0) or (getattr(cls, "_roar_timer", 0.0) > 0.0 and is_player)
+        base_h = 154.0 * stage_scale
+        src_w, src_h = src.get_size()
+        aspect = (src_w / src_h) if src_h else 1.0
+
+        phase_q = int(round((breath_raw + 1.0) * 6.0))
+        q_breath = (phase_q / 6.0) - 1.0
+        if hop > 2.0:
+            squash_y = 1.0 + min(0.08, hop * 0.0022)
+            squash_x = 1.0 - min(0.05, hop * 0.0014)
+        elif is_hit:
+            squash_y = 0.94
+            squash_x = 1.06
+        else:
+            squash_y = 1.0 + 0.024 * q_breath
+            squash_x = 1.0 - 0.014 * q_breath
+
+        target_h = max(8, int(round(base_h * squash_y)))
+        target_w = max(8, int(round(base_h * aspect * squash_x)))
+
+        sprite_mid_y = int(round(foot_y - target_h * 0.48))
+        if stage_scale >= 0.65:
+            aura_r = max(12, int(base_h * (0.48 + (0.06 if roar_active else 0.0))))
+            aura_surf = pygame.Surface((aura_r * 2, aura_r * 2), pygame.SRCALPHA)
+            gc = pal["glow"]
+            peak_alpha = (36 if roar_active else 14 + stage * 4) + int(3 * breath_raw)
+            for ring_i in range(6, 0, -1):
+                frac = ring_i / 6.0
+                ring_r = max(2, int(aura_r * frac))
+                ring_a = max(2, int(peak_alpha * ((1.0 - frac + 0.16) ** 1.8) * 0.45))
+                pygame.draw.circle(aura_surf, (gc[0], gc[1], gc[2], ring_a), (aura_r, aura_r), ring_r)
+            surface.blit(aura_surf, (foot_x - aura_r, sprite_mid_y - aura_r))
+
+        facing = cls._SPRITE2D_FACING.get((element, int(stage)), 0)
+        flip = (facing < 0) if is_player else (facing > 0)
+        sprite = cls._get_scaled_sprite2d(
+            element, stage, target_w, target_h, is_hit=is_hit, flip=flip
+        )
+        if sprite is None:
+            return False
+        surface.blit(sprite, (foot_x - target_w // 2, int(round(foot_y - target_h * 0.95))))
+        return True
+
+    @classmethod
     def _draw_turntable_beast(
         cls, surface, beast, element, stage, pal, cx, cy, scale, stage_scale,
         anim_time, yaw, is_hit, hop_offset, is_player, draw_shadow
@@ -1685,6 +1820,12 @@ class BeastRenderer:
             turntable = cls._global_yaw_offset if is_player else 0.0
             auto_spin = math.sin(anim_time * 0.85) * 0.30 if (cls._auto_rotate and is_player) else math.sin(anim_time * 1.1) * 0.14
             yaw = base_yaw + turntable + auto_spin
+
+        if cls._draw_sprite2d_beast(
+            surface, beast, element, stage, pal, cx, cy, scale, stage_scale,
+            anim_time, yaw, is_hit, hop_offset, is_player, draw_shadow
+        ):
+            return
 
         if cls._draw_turntable_beast(
             surface, beast, element, stage, pal, cx, cy, scale, stage_scale,
