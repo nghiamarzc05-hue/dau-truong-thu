@@ -1,0 +1,14 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Temporary files & atomic save buffers
+*.tmp
+
+# Personal local game save (each player generates their own savegame.json)
+savegame.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
